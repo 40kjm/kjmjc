@@ -1,0 +1,13 @@
+{
+  "name": "kjm-sum-server",
+  "version": "3.0.0",
+  "private": true,
+  "description": "kjm教程 学习总结托管后端：程序上传进度，服务端合并并生成速查总结页，带管理员后台",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

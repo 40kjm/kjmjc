@@ -1,68 +1,33 @@
-# Prerequisites
-*.d
+# 运行时数据（含用户数据、密码、商品），绝不入库
+server/data/
+server/*.tmp
+server/*.log
 
-# Compiled Object files
-*.slo
-*.lo
-*.o
-*.obj
-
-# Precompiled Headers
-*.gch
-*.pch
-
-# Linker files
-*.ilk
-
-# Debugger Files
-*.pdb
-
-# Compiled Dynamic libraries
-*.so
-*.dylib
-*.dll
-*.so.*
-
-# Fortran module files
-*.mod
-*.smod
-
-# Compiled Static libraries
-*.lai
-*.la
-*.a
-*.lib
-
-# Executables
+# 打包产物 / 安装包 / 二进制
 *.exe
-*.out
-*.app
-
-# Build directories
-[Bb]uild/
-[Bb]uild-*/
-cmake-build-*/
-
-# CMake generated files
-CMakeFiles/
-CMakeCache.txt
-cmake_install.cmake
-Makefile
-install_manifest.txt
-compile_commands.json
-
-# Temporary files
-*.tmp
-*.log
+*.dll
+*.o
+*.res
+*.zip
 *.bak
+*.bak_*
+*_bak/
+_bak/
+_bak2/
+_pkg/
+work/
+client/work/
+
+# 本地环境与编辑器
+.env
+.vscode/
+.idea/
 *.swp
+.DS_Store
+node_modules/
 
-# vcpkg
-vcpkg_installed/
-
-# debug information files
-*.dwo
-
-# test output & cache
-Testing/
-.cache/
+# 调试截图 / 临时文件
+*.png.bak
+_preview_test.html
+*.pyc
+__pycache__/
