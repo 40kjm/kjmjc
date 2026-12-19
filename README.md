@@ -53,4 +53,4 @@ g++ -std=c++11 -O2 -static-libgcc -mwindows kjm_ide.cpp icon.res -o kjm-ide.exe 
 
 ## 版本
 
-当前版本 V11.7.8（2026-12-19）。更新记录见服务端 `server.js` 里的 `CHANGELOG`。
+当前版本 V11.7.9（2026-12-19）。更新记录见服务端 `server.js` 里的 `CHANGELOG`。

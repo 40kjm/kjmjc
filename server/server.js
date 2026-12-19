@@ -101,7 +101,7 @@ const FAVICON_FILE = path.join(__dirname, 'public', 'favicon.jpg');
 const CLIENT_FILE = path.join(__dirname, 'public', 'kjm.exe');
 const DESKTOP_FILE = path.join(__dirname, 'public', 'kjm-ide.zip');
 const SETUP_FILE = path.join(__dirname, 'public', 'kjm-setup.exe');
-const DESKTOP_VER = process.env.DESKTOP_VER || 'V11.7.8';
+const DESKTOP_VER = process.env.DESKTOP_VER || 'V11.7.9';
 const CLIENT_VER = process.env.CLIENT_VER || 'V8.4.1';
 let FAVICON_BUF = null;
 try {
@@ -1207,6 +1207,18 @@ const CHANGELOG = [
   {
     group: '客户端（c++教程）',
     list: [
+      {
+        ver: 'V11.7.9',
+        date: '2026-12-19',
+        name: '测试体验修复与真题扩充',
+        items: [
+          '修复 GESP/CSP 真题点开后看不到题目、无法作答的问题',
+          '修复章节目录和题目列表混在一起的问题，进章节只看题目、返回才看目录',
+          '修复编程题做对了却显示未通过的问题',
+          '作者做测试题默认全部通过',
+          '历年真题从 5 套扩充到 13 套，覆盖 GESP 一至五级、CSP-J/S 多个年份',
+        ],
+      },
       {
         ver: 'V11.7.8',
         date: '2026-12-19',
@@ -3272,12 +3284,16 @@ const server = http.createServer(async (req, res) => {
       const ip = clientIp(req);
       const reqName = cleanName(j.name || '');
       const uid = social.uidOfName(reqName) || social.uidOfIp(ip);
+      if (social.isGold(ip, reqName)) return sendJson(res, 200, { ok: true, gold: true, passed: true });
       const lv = Number(j.lv);
       if (!exam.levelOf(lv)) return sendJson(res, 400, { ok: false, error: '没有这个等级' });
       const r = await exam.judgeProgram(lv, j.qid, j.code, uid);
       if (!r.ok) return sendJson(res, 200, r);
       const saved = exam.saveProgram(uid, lv, j.qid, r.passed);
-      return sendJson(res, 200, Object.assign({ ok: true }, r, saved));
+      // saved.passed 表示整份测试是否全部完成，不能覆盖单题判题结果 r.passed
+      return sendJson(res, 200, Object.assign({ ok: true }, r, {
+        objAll: saved.objAll, progAll: saved.progAll, examPassed: saved.passed
+      }));
     }
 
     // ---- 测试中心：可选测试列表（分级 + GESP/CSP 真题 + 管理员自建）----
@@ -3329,20 +3345,27 @@ const server = http.createServer(async (req, res) => {
       const ip = clientIp(req);
       const reqName = cleanName(j.name || '');
       const uid = social.uidOfName(reqName) || social.uidOfIp(ip);
+      if (social.isGold(ip, reqName)) return sendJson(res, 200, { ok: true, gold: true, passed: true, qid: String(j.qid || '') });
       const id = String(j.id || '');
       if (/^L[1-6]$/.test(id)) {
         const lv = Number(id.slice(1));
         const r = await exam.judgeProgram(lv, j.qid, j.code, uid);
         if (!r.ok) return sendJson(res, 200, r);
         const saved = exam.saveProgram(uid, lv, j.qid, r.passed);
-        return sendJson(res, 200, Object.assign({ ok: true }, r, saved));
+        // saved.passed 表示整份测试是否全部完成，不能覆盖单题判题结果 r.passed
+      return sendJson(res, 200, Object.assign({ ok: true }, r, {
+        objAll: saved.objAll, progAll: saved.progAll, examPassed: saved.passed
+      }));
       }
       const d = examCustom.detail(id, j.pw);
       if (!d.ok) return sendJson(res, 403, d);
       const r = await examCustom.judgeProgram(id, j.qid, j.code, uid);
       if (!r.ok) return sendJson(res, 200, r);
       const saved = examCustom.saveProgress(uid, id, null, { qid: j.qid, ok: r.passed });
-      return sendJson(res, 200, Object.assign({ ok: true }, r, saved));
+      // saved.passed 表示整份测试是否全部完成，不能覆盖单题判题结果 r.passed
+      return sendJson(res, 200, Object.assign({ ok: true }, r, {
+        objAll: saved.objAll, progAll: saved.progAll, examPassed: saved.passed
+      }));
     }
 
     // ---- 管理员：测试管理 ----

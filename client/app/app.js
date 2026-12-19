@@ -13,7 +13,7 @@
   var chatName = '', chatLastId = 0, chatTimer = null, chatES = null, unread = 0;
   var me = null;                    // 我的资料（币/好友码/装扮）
   var profileNamed = false;         // 云端是否已确认昵称（以服务端为准，重装不丢）
-  var APP_VER = 'V11.7.8';          // 客户端本地版本，用于自动更新比对
+  var APP_VER = 'V11.7.9';          // 客户端本地版本，用于自动更新比对
   var catalog = [], myFriends = [], pmWith = null, pmLastId = 0, pmTimer = null;
 
   var $ = function (id) { return document.getElementById(id); };
@@ -161,6 +161,8 @@
     $('docView').textContent = cur.text;
     $('docView').classList.remove('hidden');
     $('editorWrap').classList.add('hidden');
+    // 进章节：先只显示章节目录；loadProblems 成功后才切到题目列表（见 renderProblemList）
+    $('chapterList').classList.remove('hidden');
     $('problemList').classList.add('hidden');
     readSet[w] = true;                       // 打开即算学过，解锁下一章
     renderChapters($('search').value);
@@ -200,6 +202,7 @@
     }
     box.innerHTML = html;
     box.classList.remove('hidden');
+    $('chapterList').classList.add('hidden');   // 题目列表与章节列表互斥，避免混在一起
     var items = box.querySelectorAll('.item');
     for (var j = 0; j < items.length; j++) {
       items[j].onclick = function () { openProblem(w, parseInt(this.getAttribute('data-i'), 10)); };
@@ -1745,8 +1748,10 @@
         customExam = d; customPw = pass || '';
         examRememberUnlock(id);
         $('examHome').classList.add('hidden');
+        $('examPanel').classList.add('hidden');
         $('examCustomPanel').classList.remove('hidden');
         renderCustomList();
+        renderCustomBody();   // 必须渲染题目正文，否则只有标题、无法作答
       });
     };
     tryOpen(pw || '');
@@ -2003,6 +2008,7 @@
   $('btnBack').onclick = function () {
     prob = null;
     $('problemList').classList.add('hidden');
+    $('chapterList').classList.remove('hidden');   // 返回目录：恢复章节列表
     switchPage('tutorial');
     if (cur) { $('chapName').textContent = cur.name; $('probName').textContent = '教程'; $('probCrumbWrap').classList.add('hidden'); }
   };
@@ -2010,7 +2016,7 @@
   $('btnSet').onclick = function () { $('settings').classList.remove('hidden'); };
   $('btnCancelSet').onclick = function () { $('settings').classList.add('hidden'); };
   $('btnSaveSet').onclick = saveSettings;
-  $('search').oninput = function () { renderChapters(this.value); };
+  $('search').oninput = function () { $('problemList').classList.add('hidden'); $('chapterList').classList.remove('hidden'); prob = null; renderChapters(this.value); };
   $('btnLogin').onclick = function () {
     status('正在打开登录窗口...');
     call('login');
