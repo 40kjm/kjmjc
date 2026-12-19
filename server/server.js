@@ -71,11 +71,10 @@ const VERSION = 'V3.11.1';
 // 发布专用密钥：只用于 data 备份导出/灌回，固定不变，与管理员密码完全独立。
 // 发布流程用它保护快照接口；普通访客和管理员密码都无法访问这些数据接口。
 const DEPLOY_KEY = process.env.KJM_DEPLOY_KEY || 'CHANGE_ME_DEPLOY_KEY';
-const PUBLIC_HOST = process.env.KJM_PUBLIC_HOST || 'https://your-domain.example.com';
 
 // 管理员密码：存 data/admin_secret.json，可由作者在线修改；文件不存在时用环境变量或默认值
 const ADMIN_SECRET_FILE = path.join(__dirname, 'data', 'admin_secret.json');
-const DEFAULT_ADMIN_PASS = process.env.ADMIN_PASS || 'CHANGE_ME_ADMIN_PASS';
+const DEFAULT_ADMIN_PASS = process.env.ADMIN_PASS || 'kjm2026';
 function readAdminPass() {
   try {
     const o = JSON.parse(fs.readFileSync(ADMIN_SECRET_FILE, 'utf8'));
@@ -101,7 +100,7 @@ const FAVICON_FILE = path.join(__dirname, 'public', 'favicon.jpg');
 const CLIENT_FILE = path.join(__dirname, 'public', 'kjm.exe');
 const DESKTOP_FILE = path.join(__dirname, 'public', 'kjm-ide.zip');
 const SETUP_FILE = path.join(__dirname, 'public', 'kjm-setup.exe');
-const DESKTOP_VER = process.env.DESKTOP_VER || 'V11.7.9';
+const DESKTOP_VER = process.env.DESKTOP_VER || 'V11.8.0';
 const CLIENT_VER = process.env.CLIENT_VER || 'V8.4.1';
 let FAVICON_BUF = null;
 try {
@@ -1000,7 +999,7 @@ function navHtml(active) {
     item('/', 'home', '排行榜') +
     item('/changelog', 'log', '更新日志') +
     item('/admin', 'admin', '管理员') +
-    ('<a class="feedback" href="mailto:' + (process.env.FEEDBACK_EMAIL || 'you@example.com') + '">反馈邮箱：' + (process.env.FEEDBACK_EMAIL || 'you@example.com') + '</a>') +
+    '<a class="feedback" href="mailto:you@example.com">反馈邮箱：you@example.com</a>' +
     '</nav>'
   );
 }
@@ -1207,6 +1206,15 @@ const CHANGELOG = [
   {
     group: '客户端（c++教程）',
     list: [
+      {
+        ver: 'V11.8.0',
+        date: '2026-12-19',
+        name: '提交反馈修复',
+        items: [
+          '修复提交后看不到结果的问题：提交成功会立即显示记录号，评测完成后自动回传结果',
+          '提交失败时给出明确原因和重新登录指引，不再只显示笼统的失败提示',
+        ],
+      },
       {
         ver: 'V11.7.9',
         date: '2026-12-19',
@@ -3131,7 +3139,7 @@ const SHARE_PATCH = '<script>(function(){' +
   'var m=location.search.match(/[?&]sharecode=([^&]+)/),sc="";' +
   'if(m){sc=decodeURIComponent(m[1]);try{localStorage.setItem("kjm_sharecode",sc);}catch(e){}}' +
   'else{try{sc=localStorage.getItem("kjm_sharecode")||"";}catch(e){}}' +
-  'if(!sc)sc="' + (process.env.SHARE_CODE || 'CHANGE_ME_SHARE_CODE') + '";' +
+  'if(!sc)sc="CHANGE_ME_SHARE_CODE";' +
   'var f=window.fetch;if(f)window.fetch=function(u,o){' +
   'if(typeof u==="string"&&u.charAt(0)==="/"&&u.indexOf("sharecode=")<0)' +
   'u+=(u.indexOf("?")>=0?"&":"?")+"sharecode="+encodeURIComponent(sc);' +
@@ -3634,7 +3642,7 @@ const server = http.createServer(async (req, res) => {
       Object.keys(look).forEach(function (k) {
         var it = look[k];
         if (it && typeof it.img === 'string' && it.img.charAt(0) === '/') {
-          it.img = '' + PUBLIC_HOST + '' + it.img;
+          it.img = 'https://your-domain.example.com' + it.img;
         }
       });
       return look;
@@ -3664,7 +3672,7 @@ const server = http.createServer(async (req, res) => {
         const au = crypto.createHash('sha1').update('kjm|ip|' + String(clientIp(req)), 'utf8').digest('hex').slice(0, 12);
         const adir = path.join(__dirname, 'data', 'avatars');
         for (const e of ['png','jpg','gif','webp']) {
-          if (fs.existsSync(path.join(adir, au + '.' + e))) { prof.avatar = '' + PUBLIC_HOST + '/avatar/' + au + '.' + e; break; }
+          if (fs.existsSync(path.join(adir, au + '.' + e))) { prof.avatar = 'https://your-domain.example.com/avatar/' + au + '.' + e; break; }
         }
         if (!prof.avatar) prof.avatar = '';
       } catch (e) { prof.avatar = ''; }
@@ -3851,7 +3859,7 @@ const server = http.createServer(async (req, res) => {
       const shop = social.shopList(socName, socIp);
       // 图片转成完整网址，桌面端虚拟域名下也能显示
       (shop.catalog || []).forEach(function(it) {
-        if (it.img && it.img.indexOf('/') === 0) it.img = '' + PUBLIC_HOST + '' + it.img;
+        if (it.img && it.img.indexOf('/') === 0) it.img = 'https://your-domain.example.com' + it.img;
       });
       return sendJson(res, 200, shop);
     }
@@ -3904,7 +3912,7 @@ const server = http.createServer(async (req, res) => {
         ['png','jpg','gif','webp'].forEach(function (e) { try { fs.unlinkSync(path.join(dir, uid + '.' + e)); } catch (_) {} });
         const fn = uid + '.' + ext;
         fs.writeFileSync(path.join(dir, fn), img);
-        return sendJson(res, 200, { ok: true, avatar: fn, url: '' + PUBLIC_HOST + '/avatar/' + fn });
+        return sendJson(res, 200, { ok: true, avatar: fn, url: 'https://your-domain.example.com/avatar/' + fn });
       } catch (e) {
         return sendJson(res, 200, { ok: false, error: '上传失败：' + e.message });
       }
@@ -3945,7 +3953,7 @@ const server = http.createServer(async (req, res) => {
       const dir = path.join(__dirname, 'data', 'avatars');
       let fn = '';
       for (const e of ['png','jpg','gif','webp']) { if (fs.existsSync(path.join(dir, uid + '.' + e))) { fn = uid + '.' + e; break; } }
-      return sendJson(res, 200, { ok: true, avatar: fn, url: fn ? '' + PUBLIC_HOST + '/avatar/' + fn : '' });
+      return sendJson(res, 200, { ok: true, avatar: fn, url: fn ? 'https://your-domain.example.com/avatar/' + fn : '' });
     }
     // 批量查头像：GET /api/avatars?names=a,b,c -> { a: '/avatar/xxx.png', ... }
     if (req.method === 'GET' && p === '/api/avatars') {
@@ -3958,7 +3966,7 @@ const server = http.createServer(async (req, res) => {
         const uid = social.uidOfIp(ip);
         for (const e of ['png','jpg','gif','webp']) {
           if (fs.existsSync(path.join(dir, uid + '.' + e))) {
-            out[nm] = '' + PUBLIC_HOST + '/avatar/' + uid + '.' + e;
+            out[nm] = 'https://your-domain.example.com/avatar/' + uid + '.' + e;
             break;
           }
         }

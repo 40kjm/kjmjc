@@ -25,8 +25,8 @@ static ICoreWebView2 *g_web = NULL;
 static ICoreWebView2Controller *g_ctl = NULL;
 static HWND g_hwnd = NULL;
 static wstring g_appdir;
-static string g_host = "https://your-domain.example.com";   // 部署时改成自己的服务端域名
-static string g_code = "YOUR_SHARE_CODE";                   // 部署时改成自己的分享码
+static string g_host = "https://your-domain.example.com";
+static string g_code = "YOUR_SHARE_CODE";
 static bool g_online = true;
 static string g_compiler = "D:/Program Files (x86)/Dev-Cpp/MinGW64/bin/g++.exe";
 static string g_pendingPid, g_pendingCode;   // queued compile pid/code for online IDE
@@ -1071,24 +1071,36 @@ HRESULT STDMETHODCALLTYPE NavDone::Invoke(ICoreWebView2 *sender,
         "+'&submitStatus='+encodeURIComponent(o.status||'')"
         "+'&submitErr='+encodeURIComponent(o.error||'');"
         "chrome.webview.postMessage(JSON.stringify({type:'submitNav',q:q}))};"
+        "function tip(txt){try{var d=document.getElementById('__kjmSubTip');"
+        "if(!d){d=document.createElement('div');d.id='__kjmSubTip';"
+        "d.style='position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:2147483647;"
+        "background:#0a7d28;color:#fff;padding:12px 20px;border-radius:8px;"
+        "font:16px sans-serif;box-shadow:0 3px 12px rgba(0,0,0,.35)';document.body.appendChild(d)}"
+        "d.textContent=txt}catch(e){}}"
         "function go(){t=document.querySelector(\"meta[name=csrf-token]\");"
         "if(!t&&i++<25){setTimeout(go,200);return;}"
-        "if(!t){nav({error:'没有找到登录态，请先在应用里登录洛谷'});return;}"
+        "if(!t){nav({error:'洛谷登录态失效，请在应用里重新登录洛谷后再提交'});return;}"
         "fetch('/fe/api/problem/submit/" + pid + "',{method:'POST',credentials:'same-origin',"
         "headers:{'Content-Type':'application/json','X-CSRF-Token':t.content},"
         "body:JSON.stringify({code:\"" + jesc(code) + "\",lang:28,enableO2:1})})"
-        ".then(function(r){return r.json()}).then(function(d){"
-        "if(!d||!d.rid){nav({error:(d&&d.error)||'提交失败'});return;}"
-        "var rid=d.rid,n=0;"
+        ".then(function(r){return r.text().then(function(txt){return {s:r.status,x:txt}})})"
+        ".then(function(res){var d=null;try{d=JSON.parse(res.x)}catch(e){}"
+        "var rid=d&&(d.rid||d.submissionId);"
+        "if(res.s===401||res.s===403||!rid){"
+        "var msg=(d&&(d.error||d.message))||((res.x||'').indexOf('验证')>=0?'洛谷触发了安全验证，请在应用里重新登录洛谷':'');"
+        "if(!msg)msg='洛谷登录态失效或未通过验证，请在应用里重新登录洛谷后再提交';"
+        "nav({error:msg});return;}"
+        "tip('已提交 R'+rid+'，评测中…');"
+        "var n=0;"
         "function poll(){"
-        "if(n++>90){nav({rid:rid,error:'评测超时'});return;}"
+        "if(n++>90){nav({rid:rid,error:'评测超时，请到洛谷查看 R'+rid});return;}"
         "fetch('/record/'+rid+'?_contentOnly=1',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(x){"
         "var rec=x&&x.currentData&&x.currentData.record;var st=rec?Number(rec.status):0;"
         "if(st===0||st===1){setTimeout(poll,1000);return;}"
         "nav({rid:rid,status:st});"
         "}).catch(function(){setTimeout(poll,1000)});}"
         "setTimeout(poll,800);"
-        "}).catch(function(e){nav({error:String(e)})});}"
+        "}).catch(function(e){nav({error:'提交请求失败：'+String(e)})});}"
         "go();})()";
     sendScript(js);
     return S_OK;

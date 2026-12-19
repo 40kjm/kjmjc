@@ -13,7 +13,7 @@
   var chatName = '', chatLastId = 0, chatTimer = null, chatES = null, unread = 0;
   var me = null;                    // 我的资料（币/好友码/装扮）
   var profileNamed = false;         // 云端是否已确认昵称（以服务端为准，重装不丢）
-  var APP_VER = 'V11.7.9';          // 客户端本地版本，用于自动更新比对
+  var APP_VER = 'V11.8.0';          // 客户端本地版本，用于自动更新比对
   var catalog = [], myFriends = [], pmWith = null, pmLastId = 0, pmTimer = null;
 
   var $ = function (id) { return document.getElementById(id); };
@@ -71,12 +71,14 @@
     if (d.type === 'submitResult') {
       if (d.rid) {
         var st = Number(d.status || 0);
-        var names = {2:'编译错误 CE',3:'输出超限 OLE',4:'内存超限 MLE',5:'时间超限 TLE',
-                     6:'答案错误 WA',7:'运行错误 RE',11:'未知错误 UKE',12:'通过 AC',14:'未通过'};
+        var names = {0:'等待评测',1:'评测中',2:'编译错误 CE',3:'输出超限 OLE',4:'内存超限 MLE',
+                     5:'时间超限 TLE',6:'答案错误 WA',7:'运行错误 RE',11:'未知错误 UKE',12:'通过 AC',14:'未通过'};
         var label = names[st] || ('评测中(' + st + ')');
         var passed = (st === 12);
-        status(passed ? '评测通过' : '评测未通过');
-        note('评测结果 R' + d.rid + '：' + label, passed ? 'out-ok' : 'out-err');
+        var sm = '提交成功 R' + d.rid + '：' + label;
+        status(passed ? '评测通过' : (st <= 1 ? '已提交，评测中' : '评测未通过'));
+        note(sm, passed ? 'out-ok' : 'out-err');
+        out(sm, passed ? 'out-ok' : '');
         if (passed) {
           var ctx = null;
           try { ctx = JSON.parse(localStorage.getItem('kjmSubmitCtx') || 'null'); } catch (e) {}
@@ -84,7 +86,9 @@
         }
       } else {
         status('提交失败');
-        note('提交失败：' + (d.error || '未知原因'), 'out-err');
+        var em2 = '提交失败：' + (d.error || '未知原因');
+        note(em2, 'out-err');
+        out(em2 + '。请先在应用里点「登录洛谷」重新登录，再重试提交。', 'out-err');
       }
     }
   };
@@ -409,10 +413,7 @@
   function enc(s) { return encodeURIComponent(s); }
   // 平台网关要求每个请求带 sharecode；<img>/CSS background 是原生请求，不走 fetch 注入脚本，
   // 必须在这里手动补上，否则头像/装扮图片全部 403 显示不出来。
-  // ===== 部署配置：fork 后把这里改成自己的域名和分享码 =====
-  var KJM_HOST = 'https://your-domain.example.com';
   var SHARECODE = 'YOUR_SHARE_CODE';
-  // ======================================================
   function imgUrl(u) {
     if (!u) return u;
     if (u.indexOf('sharecode=') >= 0) return u;
@@ -1123,7 +1124,7 @@
   }
 
   function serverHost() {
-    var h = state.host || KJM_HOST;
+    var h = state.host || 'https://your-domain.example.com';
     return h.replace(/\/+$/, '');
   }
 
@@ -1132,7 +1133,7 @@
     if (!state.online || typeof EventSource === 'undefined') return;
     try {
       if (chatES) chatES.close();
-      var url = serverHost() + '/api/chat/stream?since=' + chatLastId + '&sharecode=' + SHARECODE;
+      var url = serverHost() + '/api/chat/stream?since=' + chatLastId + '&sharecode=YOUR_SHARE_CODE';
       chatES = new EventSource(url);
       chatES.addEventListener('chat', function (e) {
         try { applyChatData(JSON.parse(e.data)); } catch (err) {}
@@ -1258,7 +1259,7 @@
     try {
       if (groupES) groupES.close();
       var url = serverHost() + '/api/group/stream?name=' + enc(myName()) +
-        '&gid=' + enc(curGroup) + '&since=' + groupLastId + '&sharecode=' + SHARECODE;
+        '&gid=' + enc(curGroup) + '&since=' + groupLastId + '&sharecode=YOUR_SHARE_CODE';
       groupES = new EventSource(url);
       groupES.addEventListener('group', function (e) {
         try { applyGroupData(JSON.parse(e.data), token); } catch (err) {}
@@ -2109,22 +2110,29 @@
     var qs = new URLSearchParams(location.search);
     var sr = qs.get('submitRid'), ss = qs.get('submitStatus'), se = qs.get('submitErr');
     if (sr || se) {
-      if (sr && !se) {
+      if (sr) {
+        // 有 rid 说明提交已经成功送达洛谷，评测结果用 ss 区分；se 仅作附加说明（如超时）
         var rst = Number(ss || 0);
-        var rnames = {2:'编译错误 CE',3:'输出超限 OLE',4:'内存超限 MLE',5:'时间超限 TLE',
-                      6:'答案错误 WA',7:'运行错误 RE',11:'未知错误 UKE',12:'通过 AC',14:'未通过'};
+        var rnames = {0:'等待评测',1:'评测中',2:'编译错误 CE',3:'输出超限 OLE',4:'内存超限 MLE',
+                      5:'时间超限 TLE',6:'答案错误 WA',7:'运行错误 RE',11:'未知错误 UKE',12:'通过 AC',14:'未通过'};
         var rlabel = rnames[rst] || ('评测中(' + rst + ')');
         var rpassed = (rst === 12);
-        status(rpassed ? '评测通过' : '评测未通过');
-        note('评测结果 R' + sr + '：' + rlabel, rpassed ? 'out-ok' : 'out-err');
+        var msg = '提交成功 R' + sr + '：' + rlabel + (se ? '（' + se + '）' : '');
+        status(rpassed ? '评测通过' : (rst <= 1 ? '已提交，评测中' : '评测未通过'));
+        note(msg, rpassed ? 'out-ok' : 'out-err');
+        out(msg + '。可到洛谷 https://www.luogu.com.cn/record/' + sr + ' 查看详情', rpassed ? 'out-ok' : '');
         if (rpassed) {
           var rctx = null;
           try { rctx = JSON.parse(localStorage.getItem('kjmSubmitCtx') || 'null'); } catch (e) {}
           if (rctx && rctx.w > 0 && rctx.pid) markDone(rctx.w, rctx.pid);
         }
       } else {
+        // 没有 rid：真的没提交成功，把洛谷返回的真实原因显示出来
+        var err = se || '未知原因';
         status('提交失败');
-        note('提交失败：' + (se || '未知原因'), 'out-err');
+        var em = '提交失败：' + err;
+        note(em, 'out-err');
+        out(em + '。请先在应用里点「登录洛谷」重新登录，再重试提交。', 'out-err');
       }
       if (window.history && history.replaceState) history.replaceState(null, '', 'https://kjm/index.html');
     }
