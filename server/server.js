@@ -100,7 +100,7 @@ const FAVICON_FILE = path.join(__dirname, 'public', 'favicon.jpg');
 const CLIENT_FILE = path.join(__dirname, 'public', 'kjm.exe');
 const DESKTOP_FILE = path.join(__dirname, 'public', 'kjm-ide.zip');
 const SETUP_FILE = path.join(__dirname, 'public', 'kjm-setup.exe');
-const DESKTOP_VER = process.env.DESKTOP_VER || 'V11.8.0';
+const DESKTOP_VER = process.env.DESKTOP_VER || 'V11.8.1';
 const CLIENT_VER = process.env.CLIENT_VER || 'V8.4.1';
 let FAVICON_BUF = null;
 try {
@@ -1206,6 +1206,14 @@ const CHANGELOG = [
   {
     group: '客户端（c++教程）',
     list: [
+      {
+        ver: 'V11.8.1',
+        date: '2026-12-19',
+        name: 'GESP 真题扩充至八级',
+        items: [
+          '新增 GESP 六级、七级、八级历年真题，GESP 真题覆盖一至八级',
+        ],
+      },
       {
         ver: 'V11.8.0',
         date: '2026-12-19',
