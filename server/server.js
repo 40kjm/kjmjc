@@ -4297,7 +4297,22 @@ const server = http.createServer(async (req, res) => {
           files[fn] = fs.readFileSync(path.join(DATA_DIR, fn), 'utf8');
         }
       } catch (e) {}
-      return sendJson(res, 200, { ok: true, files: files });
+      // 聊天附件：data/files/ 里的二进制文件也纳入快照（base64），否则发布后文件全丢
+      const binFiles = {};
+      let binTotal = 0;
+      try {
+        const fdir = path.join(DATA_DIR, 'files');
+        if (fs.existsSync(fdir)) {
+          for (const fn of fs.readdirSync(fdir)) {
+            if (!/^[A-Za-z0-9]{12,20}\.[A-Za-z0-9]{1,8}$/i.test(fn)) continue;
+            const fbuf = fs.readFileSync(path.join(fdir, fn));
+            binTotal += fbuf.length;
+            if (binTotal > 20 * 1024 * 1024) break;   // 快照上限 20MB，防过大
+            binFiles[fn] = fbuf.toString('base64');
+          }
+        }
+      } catch (e) {}
+      return sendJson(res, 200, { ok: true, files: files, binFiles: binFiles });
     }
     if (req.method === 'POST' && p === '/api/deploy/import') {
       if (!needDeployKey(req, res)) return;
@@ -4317,7 +4332,22 @@ const server = http.createServer(async (req, res) => {
           n++;
         } catch (e) {}
       });
-      return sendJson(res, 200, { ok: true, written: n });
+      // 恢复聊天附件 binFiles
+      const binFiles = (j && j.binFiles) || {};
+      let bn = 0;
+      const fdir = path.join(DATA_DIR, 'files');
+      Object.keys(binFiles).forEach(function (fn) {
+        if (!/^[A-Za-z0-9]{12,20}\.[A-Za-z0-9]{1,8}$/i.test(fn)) return;  // 防目录穿越
+        if (typeof binFiles[fn] !== 'string') return;
+        try {
+          const fbuf = Buffer.from(binFiles[fn], 'base64');
+          if (!fbuf.length || fbuf.length > 2 * 1024 * 1024) return;
+          if (!fs.existsSync(fdir)) fs.mkdirSync(fdir, { recursive: true });
+          fs.writeFileSync(path.join(fdir, fn), fbuf);
+          bn++;
+        } catch (e) {}
+      });
+      return sendJson(res, 200, { ok: true, written: n, binWritten: bn });
     }
 
     // 管理员在公共聊天说话（高亮显示，不计聊天币）
