@@ -68,6 +68,29 @@ const CONTENT_FILE = path.join(DATA_DIR, 'content.json');
 const INDEX_FILE = path.join(DATA_DIR, 'index.json');
 const MAX_BODY = 4 * 1024 * 1024;
 const VERSION = 'V3.11.1';
+// 聊天附件：允许的扩展名→MIME 白名单（防上传脚本/可执行文件）
+const FILE_ALLOW = { txt:'text/plain', md:'text/plain', json:'application/json',
+  pdf:'application/pdf', doc:'application/msword',
+  docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls:'application/vnd.ms-excel', xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt:'application/vnd.ms-powerpoint', pptx:'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  csv:'text/csv', png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg', gif:'image/gif', webp:'image/webp',
+  zip:'application/zip', rar:'application/x-rar-compressed', '7z':'application/x-7z-compressed',
+  cpp:'text/plain', c:'text/plain', h:'text/plain', py:'text/plain', java:'text/plain',
+  js:'text/plain', html:'text/html', css:'text/css', sql:'text/plain', log:'text/plain' };
+// 从消息的 file 字段还原安全下载信息，防伪造 URL 指向别处
+function parseFileField(f) {
+  if (!f || typeof f !== 'object') return null;
+  const fn = String(f.name || '').slice(0, 120);
+  const ext = String(f.ext || '').toLowerCase();
+  const id = String(f.id || '');
+  if (!fn || !FILE_ALLOW[ext] || !/^[A-Za-z0-9]{12,20}$/.test(id)) return null;
+  const fp = path.join(__dirname, 'data', 'files', id + '.' + ext);
+  if (!fs.existsSync(fp)) return null;
+  let size = Number(f.size);
+  if (!isFinite(size) || size < 0) size = fs.statSync(fp).size;
+  return { id: id, name: fn, ext: ext, size: size, url: '/file/' + id + '.' + ext };
+}
 // 发布专用密钥：只用于 data 备份导出/灌回，固定不变，与管理员密码完全独立。
 // 发布流程用它保护快照接口；普通访客和管理员密码都无法访问这些数据接口。
 const DEPLOY_KEY = process.env.KJM_DEPLOY_KEY || 'CHANGE_ME_DEPLOY_KEY';
@@ -100,7 +123,7 @@ const FAVICON_FILE = path.join(__dirname, 'public', 'favicon.jpg');
 const CLIENT_FILE = path.join(__dirname, 'public', 'kjm.exe');
 const DESKTOP_FILE = path.join(__dirname, 'public', 'kjm-ide.zip');
 const SETUP_FILE = path.join(__dirname, 'public', 'kjm-setup.exe');
-const DESKTOP_VER = process.env.DESKTOP_VER || 'V11.8.1';
+const DESKTOP_VER = process.env.DESKTOP_VER || 'V11.8.2';
 const CLIENT_VER = process.env.CLIENT_VER || 'V8.4.1';
 let FAVICON_BUF = null;
 try {
@@ -1206,6 +1229,16 @@ const CHANGELOG = [
   {
     group: '客户端（c++教程）',
     list: [
+      {
+        ver: 'V11.8.2',
+        date: '2026-12-21',
+        name: '聊天发文件',
+        items: [
+          '公共群和群聊都能发文件：点输入框旁「📎 文件」选择即可发送',
+          '支持文档/图片/压缩包/代码等常见格式，单个文件最大 2 MB',
+          '文件消息显示为可点击的下载卡片，文件名和大小一目了然',
+        ],
+      },
       {
         ver: 'V11.8.1',
         date: '2026-12-19',
@@ -3613,7 +3646,8 @@ const server = http.createServer(async (req, res) => {
       const name = social.ipName(clientIp(req), cleanName(j && j.name)).slice(0, 20);
       const text = String((j && j.text) || '')
         .replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, '').trim().slice(0, 500);
-      if (!text) return sendJson(res, 400, { ok: false, error: '消息是空的' });
+      const file = parseFileField(j && j.file);
+      if (!text && !file) return sendJson(res, 400, { ok: false, error: '消息是空的' });
 
       // 管理员昵称 或 作者（公共聊天群主）能发公告，防止普通人冒充
       const notice = !!j.notice && (name === '管理员' || social.isGold(clientIp(req), name));
@@ -3636,6 +3670,7 @@ const server = http.createServer(async (req, res) => {
         highlight: notice,
         badge: goldBadge ? 'gold' : (name === '管理员' ? 'silver' : (social.vipInfo(name).active ? 'vip' : '')),
       };
+      if (file) msg.file = file;
       all.push(msg);
       saveChat(all);
       broadcastChat(msg);
@@ -3813,7 +3848,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/api/group/send') {
       const buf = await readBody(req);
       let j = {}; try { j = JSON.parse(buf.toString('utf8')); } catch (e) {}
-      const sent = social.groupSend(socName, j.gid, j.text, j.notice);
+      const sent = social.groupSend(socName, j.gid, j.text, j.notice, parseFileField(j && j.file));
       if (sent.ok && sent.msg) broadcastGroup(j.gid, sent.msg);
       return sendJson(res, 200, sent);
     }
@@ -3955,6 +3990,45 @@ const server = http.createServer(async (req, res) => {
       } catch (e) {
         return sendJson(res, 200, { ok: false, error: '上传失败：' + e.message });
       }
+    }
+    // 聊天发文件：通用附件。存 data/files/<随机>.<ext>，2MB 上限，扩展名白名单防脚本。
+    // 前端把文件读成 dataURL(base64) 传来；下载走 GET /file/<id>.<ext>。
+    if (req.method === 'POST' && p === '/api/file/upload') {
+      try {
+        const buf = await readBody(req);
+        const j = JSON.parse(buf.toString('utf8'));
+        let raw = String(j.data || '');
+        const comma = raw.indexOf(',');
+        if (raw.indexOf('data:') === 0 && comma > 0) raw = raw.slice(comma + 1);
+        const bin = Buffer.from(raw, 'base64');
+        if (!bin.length) return sendJson(res, 200, { ok: false, error: '文件是空的' });
+        if (bin.length > 2 * 1024 * 1024) return sendJson(res, 200, { ok: false, error: '文件不能超过 2 MB' });
+        const name = String(j.name || 'file').replace(/[\\/\r\n\x00-\x1f]/g, '_').slice(0, 120) || 'file';
+        const ext = String(j.ext || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (!FILE_ALLOW[ext]) return sendJson(res, 200, { ok: false, error: '不支持的文件类型（.' + ext + '）' });
+        const id = crypto.randomBytes(9).toString('hex'); // 18 位
+        const dir = path.join(__dirname, 'data', 'files');
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, id + '.' + ext), bin);
+        return sendJson(res, 200, { ok: true, id: id, name: name, ext: ext, size: bin.length, url: '/file/' + id + '.' + ext });
+      } catch (e) {
+        return sendJson(res, 200, { ok: false, error: '上传失败：' + e.message });
+      }
+    }
+    // 下载聊天附件。文件名用 RFC5987 filename*，中文名也能正确保存
+    if (req.method === 'GET' && p.indexOf('/file/') === 0) {
+      const fn = path.basename(p.slice('/file/'.length));
+      if (!/^[A-Za-z0-9]{12,20}\.[A-Za-z0-9]{1,8}$/.test(fn)) return send(res, 404, 'text/plain', 'not found');
+      const fp = path.join(__dirname, 'data', 'files', fn);
+      const ext = fn.slice(fn.lastIndexOf('.') + 1).toLowerCase();
+      try {
+        const bin = fs.readFileSync(fp);
+        // 原始文件名由查询参数 filename 提供，做白名单清洗
+        const orig = String(url.searchParams.get('filename') || fn).replace(/[\\/\r\n\x00-\x1f]/g, '_').slice(0, 120);
+        const disp = "attachment; filename=\"" + encodeURIComponent(orig).replace(/%/g, '') + "\"; filename*=UTF-8''" + encodeURIComponent(orig);
+        return send(res, 200, FILE_ALLOW[ext] || 'application/octet-stream', bin,
+          { 'Content-Disposition': disp, 'Cache-Control': 'public, max-age=86400' });
+      } catch (e) { return send(res, 404, 'text/plain', 'not found'); }
     }
     // 读取我的头像文件名（供客户端渲染）
     if (req.method === 'GET' && p === '/api/avatar') {

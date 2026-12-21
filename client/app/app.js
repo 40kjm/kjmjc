@@ -13,7 +13,7 @@
   var chatName = '', chatLastId = 0, chatTimer = null, chatES = null, unread = 0;
   var me = null;                    // 我的资料（币/好友码/装扮）
   var profileNamed = false;         // 云端是否已确认昵称（以服务端为准，重装不丢）
-  var APP_VER = 'V11.8.1';          // 客户端本地版本，用于自动更新比对
+  var APP_VER = 'V11.8.2';          // 客户端本地版本，用于自动更新比对
   var catalog = [], myFriends = [], pmWith = null, pmLastId = 0, pmTimer = null;
 
   var $ = function (id) { return document.getElementById(id); };
@@ -1079,7 +1079,27 @@
     }
     var bubble = document.createElement('div');
     bubble.className = 'msg-bubble';
-    fillBubble(bubble, m.text, m.mentions);
+    if (m.file) {
+      // 文件消息：渲染成可点击下载的文件卡片，文字（如有）作为说明放上面
+      if (m.text) fillBubble(bubble, m.text, m.mentions);
+      var fc = document.createElement('a');
+      fc.className = 'file-card';
+      fc.href = serverHost() + m.file.url + '?filename=' + encodeURIComponent(m.file.name || '') + '&sharecode=' + SHARECODE;
+      fc.setAttribute('download', m.file.name || 'file');
+      fc.target = '_blank';
+      var fi = document.createElement('span');
+      fi.className = 'file-icon';
+      fi.textContent = fileIcon(m.file.ext);
+      var fm = document.createElement('span');
+      fm.className = 'file-meta';
+      var fnm = document.createElement('b'); fnm.textContent = m.file.name || '文件';
+      var fs = document.createElement('small'); fs.textContent = fileSize(m.file.size) + ' · 点击下载';
+      fm.appendChild(fnm); fm.appendChild(fs);
+      fc.appendChild(fi); fc.appendChild(fm);
+      bubble.appendChild(fc);
+    } else {
+      fillBubble(bubble, m.text, m.mentions);
+    }
     var tm = document.createElement('div');
     tm.className = 'msg-time';
     var d = new Date(m.time);
@@ -1153,6 +1173,64 @@
       if (!r.ok) { note('发送失败：' + (r.error || '未知原因'), 'out-err'); $('chatText').value = t; }
       else chatPoll();
     });
+  }
+
+  /* ---- 发文件（公共群 / 群聊通用）---- */
+  function fileIcon(ext) {
+    ext = String(ext || '').toLowerCase();
+    if (/^(png|jpg|jpeg|gif|webp)$/.test(ext)) return '🖼';
+    if (/^(zip|rar|7z)$/.test(ext)) return '🗜';
+    if (/^(pdf)$/.test(ext)) return '📕';
+    if (/^(doc|docx)$/.test(ext)) return '📘';
+    if (/^(xls|xlsx|csv)$/.test(ext)) return '📗';
+    if (/^(ppt|pptx)$/.test(ext)) return '📙';
+    if (/^(mp3|wav)$/.test(ext)) return '🎵';
+    return '📎';
+  }
+  function fileSize(n) {
+    n = Number(n) || 0;
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    return (n / 1024 / 1024).toFixed(1) + ' MB';
+  }
+  // 选文件 → 读 base64 → 上传 → 作为带 file 的消息发出
+  function sendFile() {
+    if (!chatName) { note('先在左侧填个昵称', 'out-err'); return; }
+    var inp = $('fileInput');
+    inp.value = '';
+    inp.click();
+  }
+  function onFileChosen(e) {
+    var f = (e.target.files || [])[0];
+    if (!f) return;
+    if (f.size > 2 * 1024 * 1024) { note('文件太大了，最大 2 MB', 'out-err'); return; }
+    var dot = f.name.lastIndexOf('.');
+    var ext = dot > 0 ? f.name.slice(dot + 1).toLowerCase() : '';
+    if (!ext) { note('文件要有扩展名', 'out-err'); return; }
+    note('正在上传 ' + f.name + '…', 'out-ok');
+    var fr = new FileReader();
+    fr.onload = function () {
+      var dataUrl = String(fr.result || '');
+      apiPost('/api/file/upload', { name: f.name, ext: ext, data: dataUrl }, function (up) {
+        if (!up || !up.ok) { note('上传失败：' + ((up && up.error) || '未知原因'), 'out-err'); return; }
+        var fileField = { id: up.id, name: up.name, ext: up.ext, size: up.size, url: up.url };
+        var caption = $('chatText').value.trim();
+        if (curGroup) {
+          apiPost('/api/group/send?name=' + enc(myName()),
+            { gid: curGroup, text: caption, notice: false, file: fileField }, function (d) {
+              if (!d.ok) { note('发送失败：' + (d.error || '未知原因'), 'out-err'); return; }
+              $('chatText').value = ''; pollGroup();
+            });
+        } else {
+          apiPost('/api/chat', { name: chatName, text: caption, file: fileField }, function (d) {
+            if (!d.ok) { note('发送失败：' + (d.error || '未知原因'), 'out-err'); return; }
+            $('chatText').value = ''; chatPoll();
+          });
+        }
+      });
+    };
+    fr.onerror = function () { note('读取文件失败', 'out-err'); };
+    fr.readAsDataURL(f);
   }
 
   /* ---- 群聊 ---- */
@@ -1580,6 +1658,8 @@
 
   $('btnAt').onclick = insertAt;
   $('btnNotice').onclick = noticeAction;
+  $('btnFile').onclick = sendFile;
+  $('fileInput').onchange = onFileChosen;
   $('chatText').oninput = onChatInput;
   $('chatText').onkeydown = function (e) {
     if (e.keyCode === 27) { hideMentionBox(); return; }

@@ -4,7 +4,6 @@
  * 身份沿用 uidOf(name)：昵称即账号，改昵称等于换人（和聊天一致）。
  */
 'use strict';
-const PUBLIC_HOST = process.env.KJM_PUBLIC_HOST || 'https://your-domain.example.com';
 
 const fs = require('fs');
 const path = require('path');
@@ -938,10 +937,10 @@ function groupBrief(g, meUid) {
     members: (g.members || []).length,
     mine: (g.members || []).indexOf(meUid) >= 0,
     role: g.owner === meUid ? 'owner' : (isAdmin(g, meUid) ? 'admin' : 'member'),
-    last: last ? last.text : '', lastTime: last ? last.time : '',
+    last: last ? (last.text || (last.file ? '[文件] ' + last.file.name : '')) : '', lastTime: last ? last.time : '',
     lastFrom: last ? last.fromName : '', lastType: last ? (last.type || 'chat') : '',
     created: g.created,
-    avatar: g.avatar ? (PUBLIC_HOST + '/avatar/' + g.avatar) : '',
+    avatar: g.avatar ? ('https://your-domain.example.com/avatar/' + g.avatar) : '',
   };
 }
 function groupCreate(name, title) {
@@ -967,7 +966,7 @@ function groupSetAvatar(name, gid, filename) {
   if (!/^group_[A-Za-z0-9_-]{4,32}\.(png|jpg|gif|webp)$/.test(filename)) return { ok: false, error: '头像文件名不合法' };
   g.avatar = filename;
   writeGroups(a);
-  return { ok: true, avatar: PUBLIC_HOST + '/avatar/' + filename };
+  return { ok: true, avatar: 'https://your-domain.example.com/avatar/' + filename };
 }
 function groupList(name) {
   const me = touch(name);
@@ -1054,14 +1053,14 @@ function groupSetAdmin(name, gid, code, on) {
   writeGroups(a);
   return { ok: true, name: uidToName(uid), admin: !!on };
 }
-function groupSend(name, gid, text, isNotice) {
+function groupSend(name, gid, text, isNotice, file) {
   const me = touch(name);
   const a = readGroups();
   const g = findGroup(a, gid);
   if (!g) return { ok: false, error: '没有这个群' };
   if ((g.members || []).indexOf(me.uid) < 0) return { ok: false, error: '你还不是这个群的成员' };
   const t = String(text || '').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, '').trim().slice(0, 500);
-  if (!t) return { ok: false, error: '消息是空的' };
+  if (!t && !file) return { ok: false, error: '消息是空的' };
   let type = 'chat';
   if (isNotice) {
     if (!isAdmin(g, me.uid)) return { ok: false, error: '只有群管理员才能发公告' };
@@ -1072,6 +1071,7 @@ function groupSend(name, gid, text, isNotice) {
     id: (g.msgs[g.msgs.length - 1] || {}).id + 1 || 1,
     from: me.uid, fromName: me.name, text: t, type: type, time: new Date().toISOString(),
   };
+  if (file && typeof file === 'object') msg.file = file;
   g.msgs.push(msg);
   g.msgs = g.msgs.slice(-GROUP_MSG_MAX);
   writeGroups(a);
@@ -1084,10 +1084,14 @@ function groupMessages(name, gid, since) {
   if (!g) return { ok: false, error: '没有这个群' };
   if ((g.members || []).indexOf(me.uid) < 0) return { ok: false, error: '你还不是这个群的成员' };
   const s = Number(since) || 0;
-  const msgs = (g.msgs || []).filter((m) => !s || m.id > s).map((m) => ({
-    id: m.id, name: m.fromName, text: m.text, type: m.type || 'chat',
-    time: m.time, mine: m.from === me.uid,
-  }));
+  const msgs = (g.msgs || []).filter((m) => !s || m.id > s).map((m) => {
+    const out = {
+      id: m.id, name: m.fromName, text: m.text, type: m.type || 'chat',
+      time: m.time, mine: m.from === me.uid,
+    };
+    if (m.file) out.file = m.file;
+    return out;
+  });
   return { ok: true, msgs: msgs, last: (g.msgs[g.msgs.length - 1] || {}).id || 0 };
 }
 function groupLeave(name, gid) {

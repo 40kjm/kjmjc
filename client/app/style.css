@@ -371,6 +371,21 @@ button.danger { color: #ff8a8a; border-color: #6b2b2b; }
 }
 .msg-time { font-size: 10px; color: var(--dim); margin: 3px 2px 0; }
 .msg-row.mine .msg-time { text-align: right; }
+/* 聊天文件卡片 */
+.file-card {
+  display: inline-flex; align-items: center; gap: 9px; max-width: 260px;
+  margin-top: 4px; padding: 7px 10px; border-radius: 8px;
+  background: var(--panel-3); border: 1px solid var(--line);
+  color: var(--text); text-decoration: none; white-space: normal;
+}
+.file-card:hover { border-color: #5aa9ff; background: var(--panel-2); }
+.file-card .file-icon { font-size: 24px; line-height: 1; flex: none; }
+.file-card .file-meta { display: flex; flex-direction: column; min-width: 0; }
+.file-card .file-meta b { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-card .file-meta small { font-size: 10px; color: var(--dim); margin-top: 2px; }
+.msg-row.mine .file-card { background: rgba(255,255,255,.14); border-color: rgba(255,255,255,.28); color: #fff; }
+.msg-row.mine .file-card:hover { background: rgba(255,255,255,.22); }
+.msg-row.mine .file-card .file-meta small { color: rgba(255,255,255,.8); }
 .chat-compose {
   flex: none; display: flex; gap: 8px; align-items: flex-end; position: relative;
   padding: 9px 12px; border-top: 1px solid var(--line); background: #131822;
