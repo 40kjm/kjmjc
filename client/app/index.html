@@ -6,7 +6,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <title>kjm IDE</title>
-<link rel="stylesheet" href="style.css?v=V1182">
+<link rel="stylesheet" href="style.css?v=V1183">
 </head>
 <body>
 <div id="app">
@@ -182,7 +182,15 @@
                 <button id="btnAt" class="ghost small" title="@ 提醒某个人">@</button>
                 <button id="btnNotice" class="ghost small hidden" title="发布公告（仅管理员）">公告</button>
                 <button id="btnFile" class="ghost small" title="发送文件（最大 2 MB）">📎 文件</button>
+                <button id="btnRedPacket" class="ghost small" title="发虚拟币红包（小白币）">🧧 红包</button>
                 <input type="file" id="fileInput" class="hidden" />
+                <div id="rpPanel" class="rp-panel hidden">
+                  <b>发红包（小白币）</b>
+                  <label>总币数 <input id="rpTotal" type="number" min="1" max="10000" value="10" /></label>
+                  <label>份数 <input id="rpCount" type="number" min="1" max="20" value="3" /></label>
+                  <label>祝福语 <input id="rpWish" type="text" maxlength="40" value="恭喜发财" /></label>
+                  <div><button id="btnRpSend" class="primary small">发红包</button> <button id="btnRpCancel" class="ghost small">取消</button></div>
+                </div>
                 <textarea id="chatText" rows="1" placeholder="说点什么…（输入 @ 提醒别人，Enter 发送）"></textarea>
                 <button id="btnChatSend" class="primary">发送</button>
               </div>
@@ -350,6 +358,6 @@
   </div>
 </div>
 
-<script src="app.js?v=V1182"></script>
+<script src="app.js?v=V1183"></script>
 </body>
 </html>

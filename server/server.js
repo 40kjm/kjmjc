@@ -123,7 +123,7 @@ const FAVICON_FILE = path.join(__dirname, 'public', 'favicon.jpg');
 const CLIENT_FILE = path.join(__dirname, 'public', 'kjm.exe');
 const DESKTOP_FILE = path.join(__dirname, 'public', 'kjm-ide.zip');
 const SETUP_FILE = path.join(__dirname, 'public', 'kjm-setup.exe');
-const DESKTOP_VER = process.env.DESKTOP_VER || 'V11.8.2';
+const DESKTOP_VER = process.env.DESKTOP_VER || 'V11.8.3';
 const CLIENT_VER = process.env.CLIENT_VER || 'V8.4.1';
 let FAVICON_BUF = null;
 try {
@@ -1229,6 +1229,17 @@ const CHANGELOG = [
   {
     group: '客户端（c++教程）',
     list: [
+      {
+        ver: 'V11.8.3',
+        date: '2026-12-22',
+        name: '聊天增强：撤回 / 链接 / 红包',
+        items: [
+          '消息可撤回：发出后 2 分钟内可撤回自己的消息，公共群和群聊都支持',
+          '链接自动识别：聊天里的网址变成可点击链接，直接打开',
+          '🧧 虚拟币红包：用小白币发红包，支持拼手气，可抢红包，防重复领取',
+          '安装包修复：更新时自动关闭旧客户端，不再因文件占用导致安装失败',
+        ],
+      },
       {
         ver: 'V11.8.2',
         date: '2026-12-21',
@@ -3664,7 +3675,7 @@ const server = http.createServer(async (req, res) => {
       const id = all.length ? all[all.length - 1].id + 1 : 1;
       const goldBadge = social.isGold(clientIp(req), name);
       const msg = {
-        id, name, text, time: new Date().toISOString(),
+        id, name, ip: clientIp(req), text, time: new Date().toISOString(),
         type: notice ? 'notice' : 'normal',
         mentions,
         highlight: notice,
@@ -3678,6 +3689,77 @@ const server = http.createServer(async (req, res) => {
       let coinGain = 0;
       try { if (!notice) coinGain = social.earnChat(name); } catch (e) {}
       return sendJson(res, 200, { ok: true, msg, coinGain });
+    }
+
+    // 撤回公共聊天消息（仅本人、2 分钟内）
+    if (req.method === 'POST' && p === '/api/chat/recall') {
+      const buf = await readBody(req);
+      let j; try { j = JSON.parse(buf.toString('utf8')); } catch (e) { return sendJson(res, 400, { ok: false, error: '不是合法的 JSON' }); }
+      const ip = clientIp(req);
+      const name = social.ipName(ip, cleanName(j && j.name)).slice(0, 20);
+      const all = loadChat();
+      const m = all.filter((x) => String(x.id) === String(j && j.id))[0];
+      if (!m) return sendJson(res, 404, { ok: false, error: '消息不存在' });
+      if (m.name !== name || (m.ip && m.ip !== ip)) return sendJson(res, 403, { ok: false, error: '只能撤回自己的消息' });
+      if ((Date.now() - new Date(m.time).getTime()) > 2 * 60 * 1000) return sendJson(res, 403, { ok: false, error: '只能撤回 2 分钟内的消息' });
+      m.type = 'recalled'; m.text = ''; delete m.file; delete m.rp;
+      saveChat(all);
+      for (const c of CHAT_SSE) sseSend(c.res, 'chatReload', { ok: true });
+      return sendJson(res, 200, { ok: true, id: m.id });
+    }
+
+    // 发虚拟币红包（小白币），同时在公共聊天插一条红包消息
+    if (req.method === 'POST' && p === '/api/rp/send') {
+      const buf = await readBody(req);
+      let j; try { j = JSON.parse(buf.toString('utf8')); } catch (e) { return sendJson(res, 400, { ok: false, error: '不是合法的 JSON' }); }
+      const ip = clientIp(req);
+      const name = social.ipName(ip, cleanName(j && j.name)).slice(0, 20);
+      const r = social.rpSend(name, j && j.scope ? j.scope : 'public', j && j.total, j && j.count, j && j.wish);
+      if (!r.ok) return sendJson(res, 400, r);
+      const rp = r.rp;
+      if (String(rp.scope || 'public') === 'public') {
+        const all = loadChat();
+        const id = all.length ? all[all.length - 1].id + 1 : 1;
+        const msg = { id, name, ip, text: '', time: new Date().toISOString(),
+          type: 'redpacket', rp: rp, badge: social.isGold(ip, name) ? 'gold' : (name === '管理员' ? 'silver' : '') };
+        all.push(msg); saveChat(all); broadcastChat(msg);
+      } else {
+        // 群红包：插一条带 rp 的群消息（绕过 groupSend 的 text 校验）
+        const sent = social.groupSend(name, rp.scope, '', false, null, rp);
+        if (sent && sent.ok && sent.msg) {
+          const set = GROUP_SSE.get(String(rp.scope));
+          if (set) for (const c of set) sseSend(c.res, 'group', { ok: true, msgs: [sent.msg], last: sent.msg.id });
+        }
+      }
+      return sendJson(res, 200, r);
+    }
+
+    // 查红包状态 / 抢红包
+    if (req.method === 'GET' && p === '/api/rp/status') {
+      const id = String((url.searchParams && url.searchParams.get('id')) || '');
+      const name = social.ipName(clientIp(req), cleanName(url.searchParams && url.searchParams.get('name'))).slice(0, 20);
+      const r = social.rpStatus(id, name);
+      return sendJson(res, r.ok ? 200 : 404, r);
+    }
+    if (req.method === 'POST' && p === '/api/rp/grab') {
+      const buf = await readBody(req);
+      let j; try { j = JSON.parse(buf.toString('utf8')); } catch (e) { return sendJson(res, 400, { ok: false, error: '不是合法的 JSON' }); }
+      const ip = clientIp(req);
+      const name = social.ipName(ip, cleanName(j && j.name)).slice(0, 20);
+      const r = social.rpGrab(String(j && j.id || ''), name);
+      return sendJson(res, r.ok ? 200 : 400, r);
+    }
+
+    // 撤回群聊消息（仅本人、2 分钟内）
+    if (req.method === 'POST' && p === '/api/group/recall') {
+      const buf = await readBody(req);
+      let j; try { j = JSON.parse(buf.toString('utf8')); } catch (e) { return sendJson(res, 400, { ok: false, error: '不是合法的 JSON' }); }
+      const name = social.ipName(clientIp(req), cleanName(j && j.name)).slice(0, 20);
+      const r = social.groupRecall(name, j && j.gid, j && j.id);
+      if (!r.ok) return sendJson(res, 403, r);
+      const set = GROUP_SSE.get(String(j.gid));
+      if (set) for (const c of set) sseSend(c.res, 'groupReload', { ok: true });
+      return sendJson(res, 200, r);
     }
 
     // 装扮详情里的图片地址转完整网址：虚拟域名 https://kjm/ 下 /shopimg/... 会当成客户端本地文件而 404

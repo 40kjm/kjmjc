@@ -592,6 +592,69 @@ function transfer(fromName, toCode, amount) {
   return { ok: true, coins: from.coins, to: to.name, amount: n };
 }
 
+/* ---------- 虚拟币红包（小白币，不涉及真钱） ---------- */
+const RP_FILE = path.join(DATA_DIR, 'redpackets.json');
+function readRps() { try { return JSON.parse(fs.readFileSync(RP_FILE, 'utf8')) || {}; } catch (e) { return {}; } }
+function writeRps(a) { const tmp = RP_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(a), 'utf8'); fs.renameSync(tmp, RP_FILE); }
+
+// scope: 'public' 公共聊天 | 群 id。发红包=按 uid 扣币，抢红包=按 uid 得币，防重复、超时退还
+function rpSend(name, scope, total, count, wish) {
+  const me = touch(name);
+  const n = Math.floor(Number(total));
+  const c = Math.floor(Number(count));
+  if (!Number.isFinite(n) || n < 1) return { ok: false, error: '金额不对' };
+  if (!Number.isFinite(c) || c < 1 || c > 20) return { ok: false, error: '份数要在 1~20 之间' };
+  if (n < c) return { ok: false, error: '每份至少 1 币' };
+  if (me.coins < n) return { ok: false, error: '小白币不够，还差 ' + (n - me.coins) + ' 币' };
+  // 拼手气：每份至少 1，随机分配
+  const parts = [];
+  let left = n;
+  for (let i = 0; i < c - 1; i++) {
+    const maxGive = Math.max(1, left - (c - 1 - i));
+    const give = 1 + Math.floor(Math.random() * maxGive);
+    parts.push(give); left -= give;
+  }
+  parts.push(left);
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const rps = readRps();
+  rps[id] = {
+    id, from: me.uid, fromName: me.name, scope: String(scope || 'public'),
+    total: n, count: c, parts, taken: [], wish: String(wish || '恭喜发财').slice(0, 40),
+    time: Date.now(),
+  };
+  me.coins -= n; writeRec(me); writeRps(rps);
+  const rp = { id, total: n, count: c, scope: String(scope || 'public'), from: me.uid, fromName: me.name, wish: rps[id].wish };
+  return { ok: true, rp };
+}
+
+function rpStatus(id, name) {
+  const rps = readRps(); const rp = rps[id];
+  if (!rp) return { ok: false, error: '红包不存在' };
+  const me = name ? touch(name) : null;
+  const myUid = me ? me.uid : '';
+  return {
+    ok: true,
+    rp: { id: rp.id, fromName: rp.fromName, total: rp.total, count: rp.count, wish: rp.wish,
+      taken: rp.taken.length, mine: rp.taken.map((t) => t.uid),
+      got: myUid ? (rp.taken.filter((t) => t.uid === myUid).reduce((a, b) => a + b.amount, 0)) : 0,
+      expired: (Date.now() - rp.time) > 7 * 24 * 3600 * 1000 },
+  };
+}
+
+function rpGrab(id, name) {
+  const rps = readRps(); const rp = rps[id];
+  if (!rp) return { ok: false, error: '红包不存在' };
+  const me = touch(name);
+  if (rp.from === me.uid) return { ok: false, error: '不能抢自己发的红包' };
+  if (rp.taken.some((t) => t.uid === me.uid)) return { ok: false, error: '已经领过了' };
+  if ((Date.now() - rp.time) > 7 * 24 * 3600 * 1000) return { ok: false, error: '红包已过期' };
+  if (rp.taken.length >= rp.count) return { ok: false, error: '红包已抢完' };
+  const amount = rp.parts[rp.taken.length];
+  rp.taken.push({ uid: me.uid, name: me.name, amount, time: Date.now() });
+  me.coins += amount; writeRec(me); writeRps(rps);
+  return { ok: true, amount, coins: me.coins, left: rp.count - rp.taken.length };
+}
+
 /* ---------- 商城 ---------- */
 // 作者（镀金 IP）的「全购买」必须真正写进记录，不能只在接口返回时临时补全，
 // 否则界面显示已拥有、换装或重启后又变回去。
@@ -1053,14 +1116,31 @@ function groupSetAdmin(name, gid, code, on) {
   writeGroups(a);
   return { ok: true, name: uidToName(uid), admin: !!on };
 }
-function groupSend(name, gid, text, isNotice, file) {
+// 撤回消息：仅本人、发出后 2 分钟内。recall 后 type=recalled，text 清空
+function canRecall(fromUid, fromName, time, me) {
+  if (fromUid && fromUid !== me.uid) return false;
+  if (!fromUid && fromName !== me.name) return false;
+  return (Date.now() - new Date(time).getTime()) <= 2 * 60 * 1000;
+}
+function groupRecall(name, gid, id) {
+  const me = touch(name); const a = readGroups(); const g = findGroup(a, gid);
+  if (!g) return { ok: false, error: '没有这个群' };
+  const m = (g.msgs || []).filter((x) => String(x.id) === String(id))[0];
+  if (!m) return { ok: false, error: '消息不存在' };
+  if (!canRecall(m.from, m.fromName, m.time, me)) return { ok: false, error: '只能撤回自己 2 分钟内的消息' };
+  m.type = 'recalled'; m.text = ''; delete m.file; delete m.rp;
+  writeGroups(a);
+  return { ok: true, id: m.id };
+}
+
+function groupSend(name, gid, text, isNotice, file, rp) {
   const me = touch(name);
   const a = readGroups();
   const g = findGroup(a, gid);
   if (!g) return { ok: false, error: '没有这个群' };
   if ((g.members || []).indexOf(me.uid) < 0) return { ok: false, error: '你还不是这个群的成员' };
   const t = String(text || '').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, '').trim().slice(0, 500);
-  if (!t && !file) return { ok: false, error: '消息是空的' };
+  if (!t && !file && !rp) return { ok: false, error: '消息是空的' };
   let type = 'chat';
   if (isNotice) {
     if (!isAdmin(g, me.uid)) return { ok: false, error: '只有群管理员才能发公告' };
@@ -1072,6 +1152,7 @@ function groupSend(name, gid, text, isNotice, file) {
     from: me.uid, fromName: me.name, text: t, type: type, time: new Date().toISOString(),
   };
   if (file && typeof file === 'object') msg.file = file;
+  if (rp && typeof rp === 'object') { msg.type = 'redpacket'; msg.rp = rp; msg.text = ''; }
   g.msgs.push(msg);
   g.msgs = g.msgs.slice(-GROUP_MSG_MAX);
   writeGroups(a);
@@ -1090,6 +1171,7 @@ function groupMessages(name, gid, since) {
       time: m.time, mine: m.from === me.uid,
     };
     if (m.file) out.file = m.file;
+    if (m.rp) out.rp = m.rp;
     return out;
   });
   return { ok: true, msgs: msgs, last: (g.msgs[g.msgs.length - 1] || {}).id || 0 };
@@ -1264,5 +1346,6 @@ module.exports = {
   mentionNames, adminSetCoins, adminListOwned, adminDelOwned,
   groupCreate, groupList, groupInfo, groupInvite, groupKick, groupSetAdmin,
   groupSend, groupMessages, groupLeave, groupDissolve,
+  rpSend, rpStatus, rpGrab, groupRecall,
   rename,
 };

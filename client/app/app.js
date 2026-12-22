@@ -13,7 +13,7 @@
   var chatName = '', chatLastId = 0, chatTimer = null, chatES = null, unread = 0;
   var me = null;                    // 我的资料（币/好友码/装扮）
   var profileNamed = false;         // 云端是否已确认昵称（以服务端为准，重装不丢）
-  var APP_VER = 'V11.8.2';          // 客户端本地版本，用于自动更新比对
+  var APP_VER = 'V11.8.3';          // 客户端本地版本，用于自动更新比对
   var catalog = [], myFriends = [], pmWith = null, pmLastId = 0, pmTimer = null;
 
   var $ = function (id) { return document.getElementById(id); };
@@ -1021,23 +1021,39 @@
     return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 
-  // 把被 @ 的名字单独染成醒目的颜色，其余内容保持纯文本，防止注入
+  // 把 @ 名字染成醒目色、URL 转成可点链接；全程 DOM 节点，防注入
   function fillBubble(bubble, text, mentions) {
+    var str = String(text == null ? '' : text);
     var names = mentions || [];
-    if (!names.length) { bubble.textContent = text; return; }
-    var pat = names.slice().sort(function (a, b) { return b.length - a.length; })
-      .map(escRe).join('|');
-    var re = new RegExp('@(' + pat + ')', 'g');
-    var last = 0, m;
-    while ((m = re.exec(String(text || ''))) !== null) {
-      if (m.index > last) bubble.appendChild(document.createTextNode(String(text).slice(last, m.index)));
-      var sp = document.createElement('span');
-      sp.className = 'mention';
-      sp.textContent = m[0];
-      bubble.appendChild(sp);
-      last = m.index + m[0].length;
-    }
-    if (last < String(text || '').length) bubble.appendChild(document.createTextNode(String(text).slice(last)));
+    var pieces = [];
+    if (names.length) {
+      var pat = names.slice().sort(function (a, b) { return b.length - a.length; })
+        .map(escRe).join('|');
+      var re = new RegExp('@(' + pat + ')', 'g');
+      var last = 0, mm;
+      while ((mm = re.exec(str)) !== null) {
+        if (mm.index > last) pieces.push({ t: 'text', v: str.slice(last, mm.index) });
+        pieces.push({ t: 'at', v: mm[0] });
+        last = mm.index + mm[0].length;
+      }
+      if (last < str.length) pieces.push({ t: 'text', v: str.slice(last) });
+    } else pieces.push({ t: 'text', v: str });
+    var urlRe = /(https?:\/\/[^\s<>"]+)/g;
+    pieces.forEach(function (pc) {
+      if (pc.t !== 'text') {
+        var sp = document.createElement('span'); sp.className = 'mention'; sp.textContent = pc.v;
+        bubble.appendChild(sp); return;
+      }
+      var sub = pc.v, pos = 0, um;
+      while ((um = urlRe.exec(sub)) !== null) {
+        if (um.index > pos) bubble.appendChild(document.createTextNode(sub.slice(pos, um.index)));
+        var a = document.createElement('a');
+        a.className = 'msg-link'; a.href = um[0]; a.target = '_blank'; a.rel = 'noopener';
+        a.textContent = um[0]; bubble.appendChild(a);
+        pos = um.index + um[0].length;
+      }
+      if (pos < sub.length) bubble.appendChild(document.createTextNode(sub.slice(pos)));
+    });
   }
 
   function appendMsg(m) {
@@ -1079,7 +1095,25 @@
     }
     var bubble = document.createElement('div');
     bubble.className = 'msg-bubble';
-    if (m.file) {
+    if (m.type === 'recalled') {
+      bubble.className += ' recalled';
+      bubble.textContent = '这条消息已撤回';
+      appendMsgTail(m, row, body, nm, av, tm); return;
+    }
+    if (m.type === 'redpacket' && m.rp) {
+      var rc = document.createElement('div');
+      rc.className = 'rp-card' + (mine ? ' mine' : '');
+      var ri = document.createElement('span'); ri.className = 'rp-icon'; ri.textContent = '🧧';
+      var rm = document.createElement('span'); rm.className = 'rp-meta';
+      var rt = document.createElement('b'); rt.textContent = m.rp.wish || '恭喜发财';
+      var rs = document.createElement('small'); rs.textContent = m.rp.fromName + ' 的红包 · ' + m.rp.count + ' 份';
+      rm.appendChild(rt); rm.appendChild(rs);
+      rc.appendChild(ri); rc.appendChild(rm);
+      (function (rp, card) {
+        rc.onclick = function () { openRedPacket(rp, card); };
+      })(m.rp, rc);
+      bubble.appendChild(rc);
+    } else if (m.file) {
       // 文件消息：渲染成可点击下载的文件卡片，文字（如有）作为说明放上面
       if (m.text) fillBubble(bubble, m.text, m.mentions);
       var fc = document.createElement('a');
@@ -1105,10 +1139,25 @@
     var d = new Date(m.time);
     tm.textContent = isNaN(d.getTime()) ? '' :
       (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes();
-    body.appendChild(nm); body.appendChild(bubble); body.appendChild(tm);
+    appendMsgTail(m, row, body, nm, av, tm, bubble);
+  }
+  function appendMsgTail(m, row, body, nm, av, tm, bubble) {
+    body.appendChild(nm);
+    if (bubble) body.appendChild(bubble);
+    body.appendChild(tm);
     row.appendChild(av); row.appendChild(body);
-    box.appendChild(row);
-    box.scrollTop = box.scrollHeight;
+    $('chatList').appendChild(row);
+    // 自己的消息：2 分钟内显示撤回按钮
+    if (m.name === chatName && m.type !== 'recalled' && m.type !== 'notice' && m.type !== 'admin') {
+      var d0 = new Date(m.time);
+      if (!isNaN(d0.getTime()) && Date.now() - d0.getTime() <= 120000) {
+        var rb = document.createElement('button');
+        rb.className = 'msg-recall'; rb.textContent = '撤回';
+        rb.onclick = function () { doRecall(m); };
+        body.appendChild(rb);
+      }
+    }
+    $('chatList').scrollTop = $('chatList').scrollHeight;
   }
 
   function applyChatData(d) {
@@ -1158,6 +1207,7 @@
       chatES.addEventListener('chat', function (e) {
         try { applyChatData(JSON.parse(e.data)); } catch (err) {}
       });
+      chatES.addEventListener('chatReload', function () { reloadCurrentChat(); });
     } catch (e) {
       chatES = null;
     }
@@ -1231,6 +1281,57 @@
     };
     fr.onerror = function () { note('读取文件失败', 'out-err'); };
     fr.readAsDataURL(f);
+  }
+
+  /* ---- 撤回 / 红包 ---- */
+  function reloadCurrentChat() {
+    if (curGroup) {
+      groupMsgs = []; groupLastId = 0;
+      $('chatList').innerHTML = '';
+      pollGroup();
+    } else {
+      chatLastId = 0; window.__chatMsgs = [];
+      $('chatList').innerHTML = '<div class="chat-empty">还没有消息，打个招呼吧 👋</div>';
+      chatPoll();
+    }
+  }
+  function doRecall(m) {
+    var url = curGroup ? '/api/group/recall' : '/api/chat/recall';
+    var body = curGroup ? { name: myName(), gid: curGroup, id: m.id } : { name: chatName, id: m.id };
+    apiPost(url, body, function (d) {
+      if (!d || !d.ok) { note('撤回失败：' + ((d && d.error) || '未知原因'), 'out-err'); return; }
+      note('已撤回', 'out-ok');
+      reloadCurrentChat();
+    });
+  }
+  function sendRedPacket() {
+    var total = parseInt($('rpTotal').value, 10);
+    var count = parseInt($('rpCount').value, 10);
+    var wish = ($('rpWish').value || '').trim() || '恭喜发财';
+    if (!isFinite(total) || total < 1) { note('总币数不对', 'out-err'); return; }
+    if (!isFinite(count) || count < 1 || count > 20) { note('份数要在 1~20 之间', 'out-err'); return; }
+    if (total < count) { note('每份至少 1 币', 'out-err'); return; }
+    apiPost('/api/rp/send', { name: curGroup ? myName() : chatName,
+      scope: curGroup || 'public', total: total, count: count, wish: wish }, function (d) {
+      if (!d || !d.ok) { note('发红包失败：' + ((d && d.error) || '未知原因'), 'out-err'); return; }
+      $('rpPanel').classList.add('hidden');
+      note('红包已发出，共 ' + d.rp.total + ' 币 / ' + d.rp.count + ' 份', 'out-ok');
+      if (curGroup) pollGroup(); else chatPoll();
+    });
+  }
+  function openRedPacket(rp, card) {
+    apiGet('/api/rp/status?id=' + enc(rp.id) + '&name=' + enc(myName()), function (d) {
+      if (!d || !d.ok) { note('红包状态读取失败', 'out-err'); return; }
+      var rp2 = d.rp;
+      if (card && rp2.taken >= rp2.count && rp2.got <= 0) { note('红包已抢完', 'out-err'); return; }
+      if (rp2.got > 0) { note('你已经领了 ' + rp2.got + ' 币', 'out-ok'); return; }
+      apiPost('/api/rp/grab', { name: myName(), id: rp.id }, function (g) {
+        if (!g || !g.ok) { note('抢红包失败：' + ((g && g.error) || '未知原因'), 'out-err'); return; }
+        note('抢到 ' + g.amount + ' 币！当前余额 ' + g.coins, 'out-ok');
+        if (card) { card.classList.add('rp-opened'); }
+        if (me) { me.coins = g.coins; refreshMe && refreshMe(); }
+      });
+    });
   }
 
   /* ---- 群聊 ---- */
@@ -1342,6 +1443,7 @@
       groupES.addEventListener('group', function (e) {
         try { applyGroupData(JSON.parse(e.data), token); } catch (err) {}
       });
+      groupES.addEventListener('groupReload', function () { reloadCurrentChat(); });
     } catch (e) {
       groupES = null;
     }
@@ -1659,6 +1761,9 @@
   $('btnAt').onclick = insertAt;
   $('btnNotice').onclick = noticeAction;
   $('btnFile').onclick = sendFile;
+  $('btnRedPacket').onclick = function () { $('rpPanel').classList.toggle('hidden'); };
+  $('btnRpSend').onclick = sendRedPacket;
+  $('btnRpCancel').onclick = function () { $('rpPanel').classList.add('hidden'); };
   $('fileInput').onchange = onFileChosen;
   $('chatText').oninput = onChatInput;
   $('chatText').onkeydown = function (e) {
