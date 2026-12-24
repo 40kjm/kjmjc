@@ -97,7 +97,7 @@ const DEPLOY_KEY = process.env.KJM_DEPLOY_KEY || 'CHANGE_ME_DEPLOY_KEY';
 
 // 管理员密码：存 data/admin_secret.json，可由作者在线修改；文件不存在时用环境变量或默认值
 const ADMIN_SECRET_FILE = path.join(__dirname, 'data', 'admin_secret.json');
-const DEFAULT_ADMIN_PASS = process.env.ADMIN_PASS || 'kjm2026';
+const DEFAULT_ADMIN_PASS = process.env.ADMIN_PASS || 'CHANGE_ME_ADMIN_PASS';
 function readAdminPass() {
   try {
     const o = JSON.parse(fs.readFileSync(ADMIN_SECRET_FILE, 'utf8'));
@@ -123,7 +123,7 @@ const FAVICON_FILE = path.join(__dirname, 'public', 'favicon.jpg');
 const CLIENT_FILE = path.join(__dirname, 'public', 'kjm.exe');
 const DESKTOP_FILE = path.join(__dirname, 'public', 'kjm-ide.zip');
 const SETUP_FILE = path.join(__dirname, 'public', 'kjm-setup.exe');
-const DESKTOP_VER = process.env.DESKTOP_VER || 'V11.8.3';
+const DESKTOP_VER = process.env.DESKTOP_VER || 'V11.8.4';
 const CLIENT_VER = process.env.CLIENT_VER || 'V8.4.1';
 let FAVICON_BUF = null;
 try {
@@ -175,7 +175,8 @@ function cleanName(s) {
   return n || '同学';
 }
 
-function clientIp(req) {
+// 真实网络出口 IP：只用于 IP 封禁、限流、作者白名单
+function realIp(req) {
   const xff = req.headers['x-forwarded-for'];
   if (xff) {
     const first = String(xff).split(',')[0].trim();
@@ -185,6 +186,47 @@ function clientIp(req) {
   if (xr) return String(xr).trim();
   const a = req.socket && req.socket.remoteAddress;
   return a ? String(a).replace(/^::ffff:/, '') : '';
+}
+
+// 设备凭证：客户端本地持久化的 32 位随机 token，用于替代「IP 即账号」。
+// 同一局域网 / 同一出口代理的不同设备不再串号；老客户端没有 token 时仍按 IP 兼容。
+const DEV_FILE = path.join(__dirname, 'data', 'devices.json');
+function readDevices() {
+  try {
+    const o = JSON.parse(fs.readFileSync(DEV_FILE, 'utf8'));
+    return o && typeof o === 'object' ? o : {};
+  } catch (e) { return {}; }
+}
+function writeDevices(m) {
+  const tmp = DEV_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(m, null, 1), 'utf8');
+  fs.renameSync(tmp, DEV_FILE);
+}
+function deviceToken(req) {
+  const h = req.headers['x-kjm-device'] || (req.url && new URL(req.url, 'http://x').searchParams.get('device'));
+  const s = String(h || '').toLowerCase();
+  return /^[0-9a-f]{32}$/.test(s) ? s : '';
+}
+// 业务身份键：优先设备 token（dev:<hex> 或管理员绑定的旧身份），否则退回真实 IP
+function clientIp(req) {
+  if (req && req.__kjmIdent) return req.__kjmIdent;
+  let out = '';
+  const dv = deviceToken(req);
+  if (dv) {
+    const m = readDevices();
+    if (m[dv]) out = String(m[dv]);
+    else {
+      // 作者白名单 IP 上第一台设备自动继承原账号，避免升级后丢镀金/币/进度；
+      // 之后该 IP 上再出现的新设备一律独立，不再共享。
+      const rip = realIp(req);
+      const bound = Object.keys(m).some(function (k) { return m[k] === rip; });
+      if (social.isGoldIp(rip) && !bound) {
+        m[dv] = rip; writeDevices(m); out = rip;
+      } else out = 'dev:' + dv;
+    }
+  } else out = realIp(req);
+  if (req) req.__kjmIdent = out;
+  return out;
 }
 
 function shortUa(ua) {
@@ -1229,6 +1271,17 @@ const CHANGELOG = [
   {
     group: '客户端（c++教程）',
     list: [
+      {
+        ver: 'V11.8.4',
+        date: '2026-12-24',
+        name: '设备身份隔离 / 红包退款 / 提交提示',
+        items: [
+          '身份改为按设备区分：同一 WiFi、同一网络下的多人不再串号、共用昵称和币',
+          '昵称不可抢注或重名，头像与账号一一对应',
+          '红包 7 天未领完自动把剩余小白币退回发包者',
+          '洛谷提交前先检查登录态与安全验证，失败原因更明确',
+        ],
+      },
       {
         ver: 'V11.8.3',
         date: '2026-12-22',
@@ -3192,7 +3245,7 @@ const SHARE_PATCH = '<script>(function(){' +
   'var m=location.search.match(/[?&]sharecode=([^&]+)/),sc="";' +
   'if(m){sc=decodeURIComponent(m[1]);try{localStorage.setItem("kjm_sharecode",sc);}catch(e){}}' +
   'else{try{sc=localStorage.getItem("kjm_sharecode")||"";}catch(e){}}' +
-  'if(!sc)sc="CHANGE_ME_SHARE_CODE";' +
+  'if(!sc)sc="YOUR_SHARE_CODE";' +
   'var f=window.fetch;if(f)window.fetch=function(u,o){' +
   'if(typeof u==="string"&&u.charAt(0)==="/"&&u.indexOf("sharecode=")<0)' +
   'u+=(u.indexOf("?")>=0?"&":"?")+"sharecode="+encodeURIComponent(sc);' +
@@ -3263,7 +3316,7 @@ const server = http.createServer(async (req, res) => {
   const p = url.pathname;
 
   // 被封禁的 IP 打不开任何页面和接口；已经登录的管理员不受影响，方便解封
-  if (BANS.has(clientIp(req)) && !adminOk(req)) {
+  if ((BANS.has(realIp(req)) || BANS.has(clientIp(req))) && !adminOk(req)) {
     return send(
       res,
       403,
@@ -3636,6 +3689,7 @@ const server = http.createServer(async (req, res) => {
 
     // 聊天：拉取消息（since = 已读到的最后 id）
     if (req.method === 'GET' && p === '/api/chat') {
+      try { social.rpSweep(); } catch (e) {}
       const since = Math.max(0, Number(url.searchParams.get('since')) || 0);
       const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 80));
       const all = loadChat();
@@ -3774,8 +3828,39 @@ const server = http.createServer(async (req, res) => {
       return look;
     }
 
+    /* ---------- 设备身份 ---------- */
+    // 查当前设备的身份绑定情况
+    if (req.method === 'GET' && p === '/api/device') {
+      const dv = deviceToken(req);
+      const m = readDevices();
+      const ident = clientIp(req);
+      return sendJson(res, 200, {
+        ok: true, device: dv, bound: dv ? (m[dv] || '') : '',
+        ident, name: social.ipName(ident, cleanName(url.searchParams.get('name'))),
+        legacy: !dv,
+      });
+    }
+    // 管理员把当前设备绑定到指定旧身份（继承原账号的币/进度/装扮/镀金）
+    if (req.method === 'POST' && p === '/api/device/claim') {
+      const dv = deviceToken(req);
+      if (!dv) return sendJson(res, 200, { ok: false, error: '客户端没有设备凭证' });
+      const buf = await readBody(req);
+      let j = {}; try { j = JSON.parse(buf.toString('utf8') || '{}'); } catch (e) {}
+      if (!adminOk(req) && !safeEq(String(j.adminPass || ''), readAdminPass())) {
+        return sendJson(res, 200, { ok: false, error: '需要管理员密码' });
+      }
+      const key = String(j.key || '').trim();
+      const byName = social.ipOfName(key);
+      const target = byName || (/^[0-9A-Za-z:._-]{1,60}$/.test(key) ? key : '');
+      if (!target) return sendJson(res, 200, { ok: false, error: '找不到要绑定的旧身份' });
+      const m = readDevices();
+      m[dv] = target; writeDevices(m);
+      req.__kjmIdent = target;
+      return sendJson(res, 200, { ok: true, ident: target, name: social.ipName(target, cleanName(j.name)) });
+    }
+
     /* ---------- 社交：小白币 / 好友 / 私聊 / 商城 ---------- */
-    // 身份只认 IP：同一 IP 永远解析到同一个名字，客户端传来的名字只在首次建档时采用
+    // 身份优先设备凭证，老客户端无凭证时退回 IP；客户端传来的名字只在首次建档时采用
     const reqName = cleanName(url.searchParams.get('name') || (req.headers['x-name'] || ''));
     const socIp = clientIp(req);
     const socName = social.ipName(socIp, reqName);
@@ -3958,6 +4043,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && p === '/api/group/messages') {
+      try { social.rpSweep(); } catch (e) {}
       return sendJson(res, 200, social.groupMessages(socName,
         url.searchParams.get('gid'), url.searchParams.get('since')));
     }
@@ -4466,7 +4552,7 @@ const server = http.createServer(async (req, res) => {
       try { j = JSON.parse(buf.toString('utf8') || '{}'); } catch (e) {}
       const ip = String(j.ip || '').trim().slice(0, 100);
       if (!ip) return sendJson(res, 400, { ok: false, error: 'IP 不能为空' });
-      if (ip === clientIp(req)) return sendJson(res, 400, { ok: false, error: '不能封禁自己' });
+      if (ip === realIp(req) || ip === clientIp(req)) return sendJson(res, 400, { ok: false, error: '不能封禁自己' });
       BANS.add(ip);
       saveBans();
       return sendJson(res, 200, { ok: true, ip });

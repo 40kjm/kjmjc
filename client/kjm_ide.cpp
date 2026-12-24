@@ -7,6 +7,7 @@
 #include <shellapi.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 #include <string>
 #include <vector>
 #include <utility>
@@ -32,6 +33,7 @@ static string g_compiler = "D:/Program Files (x86)/Dev-Cpp/MinGW64/bin/g++.exe";
 static string g_pendingPid, g_pendingCode;   // queued compile pid/code for online IDE
 static bool g_loggingIn = false;               // guard against duplicate login
 static string g_name = "同学";
+static string g_device;                       // 本机持久设备凭证，替代 IP 作为账号身份，彻底避免同网串号
 static set<string> g_readDone, g_doneProbs;  // read-done set from data.kjm / finished problems
 
 /* ---------------- read data.kjm: RC4 + XOR ---------------- */
@@ -322,6 +324,50 @@ static string objOk(int id, bool ok, const string &extra) {
     return s;
 }
 
+/* ---------------- 设备凭证（同网多设备不串号） ---------------- */
+static wstring devicePath() {
+    wchar_t buf[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH);
+    wstring base = (n > 0 && n < MAX_PATH) ? wstring(buf) : g_appdir;
+    return base + L"\\kjm-ide";
+}
+static bool validDevice(const string &s) {
+    if (s.size() != 32) return false;
+    for (size_t i = 0; i < s.size(); i++)
+        if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f'))) return false;
+    return true;
+}
+static void initDevice() {
+    wstring dir = devicePath();
+    CreateDirectoryW(dir.c_str(), NULL);
+    wstring fp = dir + L"\\device.token";
+    string tok;
+    FILE *f = _wfopen(fp.c_str(), L"rb");
+    if (f) {
+        char buf[64]; size_t n = fread(buf, 1, sizeof(buf) - 1, f); buf[n] = 0;
+        fclose(f);
+        tok = buf;
+        while (!tok.empty() && (tok[tok.size() - 1] == '\n' || tok[tok.size() - 1] == '\r' || tok[tok.size() - 1] == ' '))
+            tok.erase(tok.size() - 1);
+    }
+    if (!validDevice(tok)) {
+        GUID g; CoCreateGuid(&g);
+        char raw[64];
+        sprintf(raw, "%08lx%08lx%08lx%08lx%08lx%08lx%08lx%08lx",
+                (unsigned long)g.Data1, (unsigned long)(((unsigned long)g.Data2 << 16) | g.Data3),
+                (unsigned long)(((unsigned long)g.Data4[0] << 24) | ((unsigned long)g.Data4[1] << 16) |
+                                ((unsigned long)g.Data4[2] << 8) | g.Data4[3]),
+                (unsigned long)(((unsigned long)g.Data4[4] << 24) | ((unsigned long)g.Data4[5] << 16) |
+                                ((unsigned long)g.Data4[6] << 8) | g.Data4[7]),
+                (unsigned long)time(NULL), (unsigned long)GetCurrentProcessId(),
+                (unsigned long)GetTickCount(), (unsigned long)rand());
+        tok = string(raw).substr(0, 32);
+        f = _wfopen(fp.c_str(), L"wb");
+        if (f) { fwrite(tok.data(), 1, tok.size(), f); fclose(f); }
+    }
+    g_device = tok;
+}
+
 /* ---------------- HTTP ---------------- */
 static string httpGet(const string &url) {
     string host, path;
@@ -351,7 +397,8 @@ static string httpGet(const string &url) {
     DWORD flags = secure ? INTERNET_FLAG_SECURE : 0;
     HINTERNET h3 = HttpOpenRequestA(h2, "GET", path.c_str(), NULL, NULL, NULL, flags, 0);
     if (!h3) { InternetCloseHandle(h2); InternetCloseHandle(h1); return ""; }
-    BOOL ok = HttpSendRequestA(h3, NULL, 0, NULL, 0);
+    string hdr = "X-KJM-Device: " + g_device + "\r\n";
+    BOOL ok = HttpSendRequestA(h3, hdr.c_str(), (DWORD)hdr.size(), NULL, 0);
     string resp;
     if (ok) {
         char buf[4096];
@@ -437,8 +484,8 @@ static string httpPost(const string &url, const string &body) {
     DWORD flags = secure ? INTERNET_FLAG_SECURE : 0;
     HINTERNET h3 = HttpOpenRequestA(h2, "POST", path.c_str(), NULL, NULL, NULL, flags, 0);
     if (!h3) { InternetCloseHandle(h2); InternetCloseHandle(h1); return ""; }
-    const char *hdr = "Content-Type: application/json\r\n";
-    BOOL ok = HttpSendRequestA(h3, hdr, (DWORD)strlen(hdr),
+    string hdr = "Content-Type: application/json\r\nX-KJM-Device: " + g_device + "\r\n";
+    BOOL ok = HttpSendRequestA(h3, hdr.c_str(), (DWORD)hdr.size(),
                                (LPVOID)body.data(), (DWORD)body.size());
     string resp;
     if (ok) {
@@ -868,6 +915,10 @@ static void handleMsg(const string &msg) {
         replyMsg(id, objOk(id, true, ""));
         return;
     }
+    if (cmd == "getDevice") {
+        replyMsg(id, objOk(id, true, "\"device\":\"" + jesc(g_device) + "\""));
+        return;
+    }
     if (cmd == "apiGet") {
         string path = jstr(msg, "path");
         string sep = path.find('?') != string::npos ? "&" : "?";
@@ -1077,30 +1128,39 @@ HRESULT STDMETHODCALLTYPE NavDone::Invoke(ICoreWebView2 *sender,
         "background:#0a7d28;color:#fff;padding:12px 20px;border-radius:8px;"
         "font:16px sans-serif;box-shadow:0 3px 12px rgba(0,0,0,.35)';document.body.appendChild(d)}"
         "d.textContent=txt}catch(e){}}"
-        "function go(){t=document.querySelector(\"meta[name=csrf-token]\");"
-        "if(!t&&i++<25){setTimeout(go,200);return;}"
-        "if(!t){nav({error:'洛谷登录态失效，请在应用里重新登录洛谷后再提交'});return;}"
-        "fetch('/fe/api/problem/submit/" + pid + "',{method:'POST',credentials:'same-origin',"
+        "function cf(x){return /Just a moment|cf-challenge|challenge-platform|Turnstile|Checking your browser|\\u9a8c\\u8bc1\\u4e2d/i.test(x||'')}"
+        "function submit(){fetch('/fe/api/problem/submit/" + pid + "',{method:'POST',credentials:'same-origin',"
         "headers:{'Content-Type':'application/json','X-CSRF-Token':t.content},"
         "body:JSON.stringify({code:\"" + jesc(code) + "\",lang:28,enableO2:1})})"
         ".then(function(r){return r.text().then(function(txt){return {s:r.status,x:txt}})})"
         ".then(function(res){var d=null;try{d=JSON.parse(res.x)}catch(e){}"
         "var rid=d&&(d.rid||d.submissionId);"
         "if(res.s===401||res.s===403||!rid){"
-        "var msg=(d&&(d.error||d.message))||((res.x||'').indexOf('验证')>=0?'洛谷触发了安全验证，请在应用里重新登录洛谷':'');"
-        "if(!msg)msg='洛谷登录态失效或未通过验证，请在应用里重新登录洛谷后再提交';"
+        "var msg=(d&&(d.error||d.message))||'';"
+        "if(cf(res.x)||/\\u5b89\\u5168\\u9a8c\\u8bc1|\\u4eba\\u673a\\u9a8c\\u8bc1|\\u672a\\u767b\\u5f55|\\u767b\\u5f55\\u5df2\\u8fc7\\u671f/.test(res.x))"
+        "msg='\\u6d1b\\u8c37\\u89e6\\u53d1\\u4e86\\u5b89\\u5168\\u9a8c\\u8bc1\\u6216\\u767b\\u5f55\\u6001\\u5931\\u6548\\uff0c\\u8bf7\\u70b9\\u3010\\u6d1b\\u8c37\\u767b\\u5f55\\u3011\\u91cd\\u65b0\\u767b\\u5f55\\u540e\\u518d\\u63d0\\u4ea4';"
+        "if(!msg)msg='\\u6d1b\\u8c37\\u767b\\u5f55\\u6001\\u5931\\u6548\\uff0c\\u8bf7\\u70b9\\u3010\\u6d1b\\u8c37\\u767b\\u5f55\\u3011\\u540e\\u91cd\\u8bd5';"
         "nav({error:msg});return;}"
-        "tip('已提交 R'+rid+'，评测中…');"
+        "tip('\\u5df2\\u63d0\\u4ea4 R'+rid+'\\uff0c\\u8bc4\\u6d4b\\u4e2d\\u2026');"
         "var n=0;"
         "function poll(){"
-        "if(n++>90){nav({rid:rid,error:'评测超时，请到洛谷查看 R'+rid});return;}"
-        "fetch('/record/'+rid+'?_contentOnly=1',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(x){"
+        "if(n++>90){nav({rid:rid,error:'\\u8bc4\\u6d4b\\u8d85\\u65f6\\uff0c\\u8bf7\\u5230\\u6d1b\\u8c37\\u67e5\\u770b R'+rid});return;}"
+        "fetch('/record/'+rid+'?_contentOnly=1',{credentials:'same-origin'}).then(function(r){return r.text().then(function(x){return {s:r.status,x:x}})})"
+        ".then(function(o){"
+        "if(o.s===401||o.s===403||cf(o.x)){nav({rid:rid,error:'\\u6d1b\\u8c37\\u8bc4\\u6d4b\\u7ed3\\u679c\\u8bfb\\u53d6\\u53d7\\u9650\\uff0c\\u5df2\\u63d0\\u4ea4 R'+rid+'\\uff0c\\u8bf7\\u5230\\u6d1b\\u8c37\\u67e5\\u770b'});return;}"
+        "var x=null;try{x=JSON.parse(o.x)}catch(e){setTimeout(poll,1000);return;}"
         "var rec=x&&x.currentData&&x.currentData.record;var st=rec?Number(rec.status):0;"
         "if(st===0||st===1){setTimeout(poll,1000);return;}"
         "nav({rid:rid,status:st});"
         "}).catch(function(){setTimeout(poll,1000)});}"
         "setTimeout(poll,800);"
-        "}).catch(function(e){nav({error:'提交请求失败：'+String(e)})});}"
+        "}).catch(function(e){nav({error:'\\u63d0\\u4ea4\\u8bf7\\u6c42\\u5931\\u8d25\\uff1a'+String(e)})});}"
+        "function go(){t=document.querySelector(\"meta[name=csrf-token]\");"
+        "if(!t&&i++<25){setTimeout(go,200);return;}"
+        "if(!t){nav({error:'\\u6d1b\\u8c37\\u767b\\u5f55\\u6001\\u5931\\u6548\\uff0c\\u8bf7\\u70b9\\u3010\\u6d1b\\u8c37\\u767b\\u5f55\\u3011\\u540e\\u518d\\u63d0\\u4ea4'});return;}"
+        "fetch('/fe/api/user',{credentials:'same-origin'}).then(function(r){return r.text().then(function(x){return {s:r.status,x:x}})})"
+        ".then(function(r){if(r.s===401||r.s===403||cf(r.x)){nav({error:'\\u6d1b\\u8c37\\u89e6\\u53d1\\u5b89\\u5168\\u9a8c\\u8bc1\\uff0c\\u8bf7\\u70b9\\u3010\\u6d1b\\u8c37\\u767b\\u5f55\\u3011\\u91cd\\u65b0\\u767b\\u5f55\\u540e\\u63d0\\u4ea4'});return;}submit();})"
+        ".catch(function(){submit();});}"
         "go();})()";
     sendScript(js);
     return S_OK;
@@ -1158,6 +1218,7 @@ int WINAPI WinMain(HINSTANCE hinst, HINSTANCE, LPSTR, int) {
     g_appdir = slash == wstring::npos ? wstring(L"./") : full.substr(0, slash + 1);
     wstring dir = g_appdir + L"work";
     CreateDirectoryW(dir.c_str(), NULL);
+initDevice();   // 每台设备生成并持久化唯一身份凭证
 loadOldProg();   // ignore old progress format, keep archive compatible
 
     wstring dll = g_appdir + L"WebView2Loader.dll";

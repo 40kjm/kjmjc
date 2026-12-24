@@ -43,16 +43,18 @@ function uidOfIp(ip) {
 function ipOfName(name) {
   const n = cleanName(name);
   const m = readIpName();
-  for (const ip of Object.keys(m)) if (cleanName(m[ip]) === n) return ip;
-  return '';
+  const hits = Object.keys(m).filter(function (ip) { return cleanName(m[ip]) === n; });
+  // 同名有多个身份时绝不反查到第一个，避免头像/私聊串到别人身上
+  return hits.length === 1 ? hits[0] : '';
 }
 function uidOfName(name) {
   const ip = ipOfName(name);
   return ip ? uidOfIp(ip) : uidOf(name);
 }
 
-// IP -> 权威名字映射。服务端只认 IP，同一 IP 永远是同一个身份；
+// IP/设备 -> 权威名字映射。身份由设备凭证或 IP 决定，名字只是显示名；
 // 客户端传来的名字只在首次建档时采用，之后一律以这里的名字为准。
+const RESERVED_NAMES = ['40kjm', '管理员', 'admin', '系统', '匿名'];
 function readIpName() {
   try {
     const o = JSON.parse(fs.readFileSync(IPNAME_FILE, 'utf8'));
@@ -68,16 +70,30 @@ function ipName(ip, requested) {
   const m = readIpName();
   const key = String(ip || 'unknown');
   if (m[key]) return cleanName(m[key]);
-  const nm = cleanName(requested) || '同学';
-  m[key] = nm;
+  let nm = cleanName(requested) || '同学';
+  // 防止任意新设备抢注作者/管理员名字，造成镀金、权限和头像串号
+  if (RESERVED_NAMES.indexOf(nm) >= 0) {
+    nm = '同学' + Math.floor(1000 + Math.random() * 9000);
+  } else if (Object.keys(m).some(function (k) { return cleanName(m[k]) === nm; })) {
+    // 重名也不允许静默合并，追加后缀保证每个身份的名字唯一
+    nm = nm + Math.floor(100 + Math.random() * 900);
+  }
+  m[key] = nm.slice(0, 20);
   writeIpName(m);
-  return nm;
+  return m[key];
 }
 function setIpName(ip, name) {
   const m = readIpName();
-  m[String(ip || 'unknown')] = cleanName(name);
+  const key = String(ip || 'unknown');
+  const nn = cleanName(name);
+  // 改名同样不能撞到别人已占用的名字
+  if (RESERVED_NAMES.indexOf(nn) < 0 &&
+      Object.keys(m).some(function (k) { return k !== key && cleanName(m[k]) === nn; })) {
+    return { ok: false, error: '这个名字已被占用，换一个' };
+  }
+  m[key] = nn;
   writeIpName(m);
-  return cleanName(name);
+  return { ok: true, name: nn };
 }
 // 该 IP 是否已完成首次命名（云端权威）：独立 named.json，不受 /api/user 自动建档影响
 function readNamed() {
@@ -118,9 +134,10 @@ function isNamed(ip) {
 function cloudSetName(ip, oldName, newName) {
   const nn = cleanName(newName);
   if (!nn) return { ok: false, error: '名字不能为空' };
-  // 先按旧名字取出档案，再改 IP 映射；身份始终是 IP uid，改名只改显示名
+  // 先按旧名字取出档案，再改 IP 映射；身份始终是设备/IP uid，改名只改显示名
   const r = cleanName(oldName) ? readRec(oldName) : null;
-  setIpName(ip, nn);
+  const sr = setIpName(ip, nn);
+  if (sr && sr.ok === false) return sr;
   markNamed(ip);
   const uid = uidOfIp(ip);
   const target = readRec(nn) || r || blankRec(uid, nn);
@@ -594,11 +611,43 @@ function transfer(fromName, toCode, amount) {
 
 /* ---------- 虚拟币红包（小白币，不涉及真钱） ---------- */
 const RP_FILE = path.join(DATA_DIR, 'redpackets.json');
+const RP_TTL = 7 * 24 * 3600 * 1000;
 function readRps() { try { return JSON.parse(fs.readFileSync(RP_FILE, 'utf8')) || {}; } catch (e) { return {}; } }
 function writeRps(a) { const tmp = RP_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(a), 'utf8'); fs.renameSync(tmp, RP_FILE); }
+function readRecByUid(uid) {
+  try {
+    const r = JSON.parse(fs.readFileSync(recPath(uid), 'utf8'));
+    return r && typeof r === 'object' ? r : null;
+  } catch (e) { return null; }
+}
+// 过期红包把未领完的币原路退回发包者；幂等，refunded 标记后绝不重复退
+function refundOne(rp, rps) {
+  if (!rp || rp.refunded || (Date.now() - rp.time) <= RP_TTL) return false;
+  const used = (rp.taken || []).reduce((a, b) => a + (Number(b.amount) || 0), 0);
+  const left = Math.max(0, Number(rp.total) - used);
+  if (left > 0) {
+    const from = readRecByUid(rp.from);
+    if (from) { from.coins = (Number(from.coins) || 0) + left; writeRec(from); }
+  }
+  rp.refunded = true;
+  rp.refundAmount = left;
+  rp.refundTime = Date.now();
+  writeRps(rps);
+  return true;
+}
+// 扫一遍所有过期红包；在消息/状态/领取接口调用，保证无人点击也能自动退款
+function rpSweep() {
+  const rps = readRps();
+  let changed = false;
+  for (const id of Object.keys(rps)) if (refundOne(rps[id], rps)) changed = true;
+  return changed;
+}
+// 定时兜底扫描（10 分钟一次；沙箱休眠时也会在任意接口访问时补扫）
+setInterval(function () { try { rpSweep(); } catch (e) {} }, 10 * 60 * 1000).unref();
 
-// scope: 'public' 公共聊天 | 群 id。发红包=按 uid 扣币，抢红包=按 uid 得币，防重复、超时退还
+// scope: 'public' 公共聊天 | 群 id。发红包=按 uid 扣币，抢红包=按 uid 得币，防重复、过期自动退还
 function rpSend(name, scope, total, count, wish) {
+  rpSweep();
   const me = touch(name);
   const n = Math.floor(Number(total));
   const c = Math.floor(Number(count));
@@ -628,6 +677,7 @@ function rpSend(name, scope, total, count, wish) {
 }
 
 function rpStatus(id, name) {
+  rpSweep();
   const rps = readRps(); const rp = rps[id];
   if (!rp) return { ok: false, error: '红包不存在' };
   const me = name ? touch(name) : null;
@@ -637,17 +687,21 @@ function rpStatus(id, name) {
     rp: { id: rp.id, fromName: rp.fromName, total: rp.total, count: rp.count, wish: rp.wish,
       taken: rp.taken.length, mine: rp.taken.map((t) => t.uid),
       got: myUid ? (rp.taken.filter((t) => t.uid === myUid).reduce((a, b) => a + b.amount, 0)) : 0,
-      expired: (Date.now() - rp.time) > 7 * 24 * 3600 * 1000 },
+      expired: !!rp.refunded || (Date.now() - rp.time) > RP_TTL,
+      refunded: !!rp.refunded, refundAmount: rp.refundAmount || 0 },
   };
 }
 
 function rpGrab(id, name) {
+  rpSweep();
   const rps = readRps(); const rp = rps[id];
   if (!rp) return { ok: false, error: '红包不存在' };
   const me = touch(name);
   if (rp.from === me.uid) return { ok: false, error: '不能抢自己发的红包' };
   if (rp.taken.some((t) => t.uid === me.uid)) return { ok: false, error: '已经领过了' };
-  if ((Date.now() - rp.time) > 7 * 24 * 3600 * 1000) return { ok: false, error: '红包已过期' };
+  if (rp.refunded || (Date.now() - rp.time) > RP_TTL) {
+    return { ok: false, error: '红包已过期，剩余 ' + (rp.refundAmount || 0) + ' 币已退回发包者' };
+  }
   if (rp.taken.length >= rp.count) return { ok: false, error: '红包已抢完' };
   const amount = rp.parts[rp.taken.length];
   rp.taken.push({ uid: me.uid, name: me.name, amount, time: Date.now() });
@@ -1346,6 +1400,6 @@ module.exports = {
   mentionNames, adminSetCoins, adminListOwned, adminDelOwned,
   groupCreate, groupList, groupInfo, groupInvite, groupKick, groupSetAdmin,
   groupSend, groupMessages, groupLeave, groupDissolve,
-  rpSend, rpStatus, rpGrab, groupRecall,
+  rpSend, rpStatus, rpGrab, rpSweep, groupRecall,
   rename,
 };

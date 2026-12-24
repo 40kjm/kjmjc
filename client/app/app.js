@@ -13,7 +13,9 @@
   var chatName = '', chatLastId = 0, chatTimer = null, chatES = null, unread = 0;
   var me = null;                    // 我的资料（币/好友码/装扮）
   var profileNamed = false;         // 云端是否已确认昵称（以服务端为准，重装不丢）
-  var APP_VER = 'V11.8.3';          // 客户端本地版本，用于自动更新比对
+  var APP_VER = 'V11.8.4';          // 客户端本地版本，用于自动更新比对
+  var deviceId = '';                // 本机持久设备凭证（服务端身份隔离，同网不串号）
+  function devParam() { return deviceId ? '&device=' + enc(deviceId) : ''; }
   var catalog = [], myFriends = [], pmWith = null, pmLastId = 0, pmTimer = null;
 
   var $ = function (id) { return document.getElementById(id); };
@@ -1202,7 +1204,7 @@
     if (!state.online || typeof EventSource === 'undefined') return;
     try {
       if (chatES) chatES.close();
-      var url = serverHost() + '/api/chat/stream?since=' + chatLastId + '&sharecode=YOUR_SHARE_CODE';
+      var url = serverHost() + '/api/chat/stream?since=' + chatLastId + '&sharecode=YOUR_SHARE_CODE' + devParam();
       chatES = new EventSource(url);
       chatES.addEventListener('chat', function (e) {
         try { applyChatData(JSON.parse(e.data)); } catch (err) {}
@@ -1438,7 +1440,7 @@
     try {
       if (groupES) groupES.close();
       var url = serverHost() + '/api/group/stream?name=' + enc(myName()) +
-        '&gid=' + enc(curGroup) + '&since=' + groupLastId + '&sharecode=YOUR_SHARE_CODE';
+        '&gid=' + enc(curGroup) + '&since=' + groupLastId + '&sharecode=YOUR_SHARE_CODE' + devParam();
       groupES = new EventSource(url);
       groupES.addEventListener('group', function (e) {
         try { applyGroupData(JSON.parse(e.data), token); } catch (err) {}
@@ -2422,6 +2424,7 @@
   })();
 
   loadSettings();
+  call('getDevice', {}, function (r) { deviceId = (r && r.device) || ''; });
   initSplitters();
   // 首屏先渲染，聊天轮询延后，避免网络请求拖慢界面出现
   setTimeout(function () { chatPoll(); startChatStream(); }, 600);
