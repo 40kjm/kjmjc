@@ -59,6 +59,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const social = require('./social');
+const accounts = require('./accounts');
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
@@ -123,7 +124,7 @@ const FAVICON_FILE = path.join(__dirname, 'public', 'favicon.jpg');
 const CLIENT_FILE = path.join(__dirname, 'public', 'kjm.exe');
 const DESKTOP_FILE = path.join(__dirname, 'public', 'kjm-ide.zip');
 const SETUP_FILE = path.join(__dirname, 'public', 'kjm-setup.exe');
-const DESKTOP_VER = process.env.DESKTOP_VER || 'V11.8.4';
+const DESKTOP_VER = process.env.DESKTOP_VER || 'V11.8.7';
 const CLIENT_VER = process.env.CLIENT_VER || 'V8.4.1';
 let FAVICON_BUF = null;
 try {
@@ -207,24 +208,26 @@ function deviceToken(req) {
   const s = String(h || '').toLowerCase();
   return /^[0-9a-f]{32}$/.test(s) ? s : '';
 }
-// 业务身份键：优先设备 token（dev:<hex> 或管理员绑定的旧身份），否则退回真实 IP
+// 业务身份键：作者白名单 IP 优先（权威身份），否则优先设备 token，最后退回真实 IP
 function clientIp(req) {
   if (req && req.__kjmIdent) return req.__kjmIdent;
   let out = '';
   const dv = deviceToken(req);
-  if (dv) {
+  const rip = realIp(req);
+  // 作者白名单 IP 继承作者身份：设备 token 变化、灌回数据、重装客户端都不会丢权限。
+  // 若该设备已显式绑定某个账号，则尊重账号绑定（作者账号本身也在作者白名单里）。
+  if (social.isGoldIp(rip)) {
+    const m0 = dv ? readDevices() : {};
+    const bound = dv ? String(m0[dv] || '') : '';
+    if (!bound || bound === rip || bound.indexOf('acct:') !== 0) {
+      if (dv && m0[dv] !== rip) { m0[dv] = rip; writeDevices(m0); }
+      out = rip;
+    } else out = bound;
+  } else if (dv) {
     const m = readDevices();
     if (m[dv]) out = String(m[dv]);
-    else {
-      // 作者白名单 IP 上第一台设备自动继承原账号，避免升级后丢镀金/币/进度；
-      // 之后该 IP 上再出现的新设备一律独立，不再共享。
-      const rip = realIp(req);
-      const bound = Object.keys(m).some(function (k) { return m[k] === rip; });
-      if (social.isGoldIp(rip) && !bound) {
-        m[dv] = rip; writeDevices(m); out = rip;
-      } else out = 'dev:' + dv;
-    }
-  } else out = realIp(req);
+    else out = 'dev:' + dv;
+  } else out = rip;
   if (req) req.__kjmIdent = out;
   return out;
 }
@@ -769,8 +772,10 @@ function readRecord(uid) {
         ip: String(r.ip || ''),
         ua: String(r.ua || ''),
         logs: Array.isArray(r.logs) ? r.logs.slice(-50) : [],
-        // 社交字段：进度写入时必须原样带回，否则会把小白币/好友冲掉
+        // 社交字段：进度写入时必须原样带回，否则会把小白币/好友/好友码/改名卡冲掉
         coins: Number(r.coins) || 0,
+        fcode: String(r.fcode || ''),
+        renameCards: Number(r.renameCards) || 0,
         friends: Array.isArray(r.friends) ? r.friends : [],
         owned: Array.isArray(r.owned) ? r.owned : [],
         equipped: r.equipped && typeof r.equipped === 'object' ? r.equipped : {},
@@ -1271,6 +1276,27 @@ const CHANGELOG = [
   {
     group: '客户端（c++教程）',
     list: [
+      {
+        ver: 'V11.8.7',
+        date: '2026-12-26',
+        name: '教程大扩容 / 视频与动画 / 作者权限修复',
+        items: [
+          '提高阶段（第 27~46 章）教程全面重写，多重背包补齐朴素拆分、二进制拆分、单调队列优化完整推导与代码',
+          '教程新增 B 站视频播放器（可换 BV 号）与本地算法动画演示（可播放、单步、调速）',
+          '刷新或重启后停留在当前页面，不再跳回教程',
+          '修复作者身份因设备凭证与白名单脱钩导致镀金、全装扮、全通过权限丢失的问题',
+        ],
+      },
+      {
+        ver: 'V11.8.5',
+        date: '2026-12-26',
+        name: '账号登录注册 / 管理员消息修复',
+        items: [
+          '新增用户名+密码的账号系统：换电脑登录同一账号即可同步进度、小白币、装扮、好友和头像',
+          '注册时自动把当前设备的学习数据带入新账号，不会白学',
+          '修复管理员在管理后台发消息后客户端轮询被缓存、偶尔看不见的问题',
+        ],
+      },
       {
         ver: 'V11.8.4',
         date: '2026-12-24',
@@ -3855,8 +3881,65 @@ const server = http.createServer(async (req, res) => {
       if (!target) return sendJson(res, 200, { ok: false, error: '找不到要绑定的旧身份' });
       const m = readDevices();
       m[dv] = target; writeDevices(m);
+      // 绑定到作者身份时写入作者白名单，换网络后仍保留镀金与全部装扮
+      if (j.author === true || social.isGoldIp(target) || target === 'acct:40kjm') {
+        social.adminAddAuthorIdent(target);
+      }
       req.__kjmIdent = target;
       return sendJson(res, 200, { ok: true, ident: target, name: social.ipName(target, cleanName(j.name)) });
+    }
+
+    /* ---------- 账号：用户名 + 密码（换电脑同步进度） ---------- */
+    // 查当前设备的账号绑定状态
+    if (req.method === 'GET' && p === '/api/account/status') {
+      return sendJson(res, 200, {
+        ok: true, account: accounts.accountOfIdent(clientIp(req)),
+        device: deviceToken(req) || '',
+      });
+    }
+    function bindDeviceTo(dv, ident) {
+      if (!dv) return;
+      const m = readDevices();
+      m[dv] = ident; writeDevices(m);
+    }
+    // 注册：把当前设备已有的进度/币/装扮/头像/好友码迁入新账号
+    if (req.method === 'POST' && p === '/api/account/register') {
+      const dv = deviceToken(req);
+      const oldIdent = clientIp(req);
+      const buf = await readBody(req);
+      let j = {}; try { j = JSON.parse(buf.toString('utf8') || '{}'); } catch (e) {}
+      const isAdmin = adminOk(req) || safeEq(String(j.adminPass || ''), readAdminPass());
+      const r = accounts.register(j.user, j.pass, isAdmin);
+      if (!r.ok) return sendJson(res, 200, r);
+      accounts.migrate(oldIdent, r.ident, r.name);
+      accounts.ensureIdentity(r.ident, r.name);
+      if (social.isAuthorName(r.name)) social.adminAddAuthorIdent(r.ident);
+      bindDeviceTo(dv, r.ident);
+      req.__kjmIdent = r.ident;
+      return sendJson(res, 200, { ok: true, user: r.user, name: r.name, ident: r.ident });
+    }
+    // 登录：把当前设备绑定到账号身份，拉到该账号的全部数据
+    if (req.method === 'POST' && p === '/api/account/login') {
+      const dv = deviceToken(req);
+      const buf = await readBody(req);
+      let j = {}; try { j = JSON.parse(buf.toString('utf8') || '{}'); } catch (e) {}
+      const r = accounts.login(j.user, j.pass);
+      if (!r.ok) return sendJson(res, 200, r);
+      accounts.ensureIdentity(r.ident, r.name);
+      if (social.isAuthorName(r.name)) social.adminAddAuthorIdent(r.ident);
+      bindDeviceTo(dv, r.ident);
+      req.__kjmIdent = r.ident;
+      return sendJson(res, 200, { ok: true, user: r.user, name: r.name, ident: r.ident });
+    }
+    // 退出登录：解绑设备，回到本机独立身份（本机数据不丢，重新登录可恢复）
+    if (req.method === 'POST' && p === '/api/account/logout') {
+      const dv = deviceToken(req);
+      if (dv) {
+        const m = readDevices();
+        delete m[dv]; writeDevices(m);
+      }
+      req.__kjmIdent = dv ? ('dev:' + dv) : realIp(req);
+      return sendJson(res, 200, { ok: true, name: social.ipName(req.__kjmIdent, '同学') });
     }
 
     /* ---------- 社交：小白币 / 好友 / 私聊 / 商城 ---------- */
@@ -3878,6 +3961,7 @@ const server = http.createServer(async (req, res) => {
       }
       prof.checkinGain = check.gain;
       prof.checkedToday = check.checked;
+      prof.account = accounts.accountOfIdent(clientIp(req));
       // 附带我的头像文件名（按 IP uid）
       try {
         const au = crypto.createHash('sha1').update('kjm|ip|' + String(clientIp(req)), 'utf8').digest('hex').slice(0, 12);
@@ -4536,6 +4620,8 @@ const server = http.createServer(async (req, res) => {
       all.push(msg);
       saveChat(all);
       broadcastChat(msg);
+      // 兜底：让所有在线客户端重新拉一遍公共聊天，防止 SSE 断开或轮询缓存导致漏看管理员消息
+      for (const c of CHAT_SSE) sseSend(c.res, 'chatReload', { ok: true });
       return sendJson(res, 200, { ok: true, msg });
     }
 

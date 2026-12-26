@@ -786,10 +786,35 @@ function readAuthorNames() {
     return Array.isArray(o.authorNames) ? o.authorNames.map((x) => String(x).trim()).filter(Boolean) : DEFAULT_AUTHOR_NAMES.slice();
   } catch (e) { return DEFAULT_AUTHOR_NAMES.slice(); }
 }
+// 作者身份白名单（设备 ident / 账号 ident）：换网络、换出口 IP 后仍保留镀金与全部装扮
+function readAuthorIdents() {
+  try {
+    const o = JSON.parse(fs.readFileSync(VIP_FILE, 'utf8'));
+    return Array.isArray(o.authorIdents) ? o.authorIdents.map((x) => String(x).trim()).filter(Boolean) : [];
+  } catch (e) { return []; }
+}
+function isAuthorIdent(ident) {
+  const s = String(ident || '').trim();
+  if (!s) return false;
+  return readAuthorIdents().indexOf(s) >= 0;
+}
+function adminAddAuthorIdent(ident) {
+  const s = String(ident || '').trim();
+  if (!/^[0-9A-Za-z:._-]{1,60}$/.test(s)) return { ok: false, error: '身份格式不对' };
+  const o = readVipFile();
+  const list = Array.isArray(o.authorIdents) ? o.authorIdents : [];
+  if (list.indexOf(s) < 0) list.push(s);
+  o.authorIdents = list;
+  writeVipFile(o);
+  return { ok: true, authorIdents: list };
+}
+function isAuthorName(name) {
+  const n = cleanName(name);
+  return !!n && readAuthorNames().indexOf(n) >= 0;
+}
 function isGold(ip, name) {
-  if (isGoldIp(ip)) return true;
-  if (!name) return false;
-  return readAuthorNames().indexOf(cleanName(name)) >= 0;
+  if (isGoldIp(ip) || isAuthorIdent(ip)) return true;
+  return isAuthorName(name);
 }
 
 /* ---------- 价格配置（管理员后台可改） ---------- */
@@ -1393,7 +1418,7 @@ module.exports = {
   profile, addFriend, friendList, removeFriend, searchUsers,
   sendPm, listPm, pmInbox, transfer,
   shopList, buy, equip, syncGoldOwned, allCatalog, adminAddGoods, adminListGoods, adminDelGoods, isGoldIp, readGoldIps,
-  ipOfName, uidOfIp, uidOfName, isGold, groupSetAvatar,
+  ipOfName, uidOfIp, uidOfName, isGold, isAuthorIdent, isAuthorName, readAuthorIdents, adminAddAuthorIdent, groupSetAvatar,
   readPrices, writePrices, getPrices, adminSetPrices, vipInfo, buyVip, adminSetGoldIps,
   adminAddCode, adminListCodes, adminDelCode, redeem,
   adminAddOutCodes, adminListOutCodes, adminDelOutCode, listOutCodes, exchangeOutCode,

@@ -949,7 +949,9 @@ static void handleMsg(const string &msg) {
     }
     if (cmd == "chatGet") {
         int since = jnum(msg, "since");
-        string url = g_host + "/api/chat?since=" + itos(since) + "&sharecode=" + g_code;
+        // WinINet 会缓存相同 URL：since 没变化时管理员新消息会被旧缓存挡住，必须破缓存
+        string url = g_host + "/api/chat?since=" + itos(since) + "&sharecode=" + g_code
+                     + "&_t=" + itos((long long)GetTickCount());
         string r = httpGet(url);
 // forward messages from eval callback to front end
         size_t a = r.find("\"msgs\":");

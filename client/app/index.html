@@ -6,7 +6,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <title>kjm IDE</title>
-<link rel="stylesheet" href="style.css?v=V1184">
+<link rel="stylesheet" href="style.css?v=V1187">
 </head>
 <body>
 <div id="app">
@@ -73,7 +73,10 @@
       <div id="pages">
         <!-- 教程页 -->
         <div id="pageTutorial" class="page">
-          <div id="docView" class="doc"></div>
+          <div id="docScroll" class="doc-scroll">
+            <div id="docView" class="doc"></div>
+            <div id="docMedia" class="doc-media"></div>
+          </div>
         </div>
 
         <!-- 测试中心页 -->
@@ -269,6 +272,13 @@
                 </div>
                 <div class="coin-box"><span>🪙</span><b id="coinsNum">0</b><small>小白币</small></div>
                 <div class="profile-extra"><span id="vipBadge" class="vip-badge hidden">👑 VIP</span><span id="renameCardNum" class="rename-card">改名卡 0</span></div>
+                <div class="account-box">
+                  <div id="acctInfo" class="acct-info">未绑定账号 · 仅本机</div>
+                  <div class="acct-btns">
+                    <button id="btnAcctAuth" class="ghost small">登录 / 注册</button>
+                    <button id="btnAcctLogout" class="ghost small hidden">退出登录</button>
+                  </div>
+                </div>
               </div>
               <div class="social-menu">
                 <button id="menuFriend" class="social-tab active">好友</button>
@@ -320,6 +330,26 @@
   </div>
 </div>
 
+<!-- 账号登录 / 注册 -->
+<div id="acctModal" class="modal hidden">
+  <div class="modal-box">
+    <h3>账号登录 / 注册</h3>
+    <p class="name-tip">注册账号后，换电脑登录同一个账号就能同步学习进度、小白币、装扮和好友。注册会把当前设备的进度自动带入新账号。</p>
+    <div class="acct-tabs">
+      <button id="btnAcctTabLogin" class="primary small">登录</button>
+      <button id="btnAcctTabReg" class="ghost small">注册</button>
+    </div>
+    <input id="acctUser" maxlength="20" placeholder="用户名（2~20 位，中英文/数字/下划线）" autocomplete="username">
+    <input id="acctPass" type="password" maxlength="64" placeholder="密码（至少 6 位）" autocomplete="current-password">
+    <input id="acctAdminPass" type="password" maxlength="64" class="hidden" placeholder="管理员密码（仅注册作者等保留名时需要）" autocomplete="off">
+    <div id="acctMsg" class="acct-msg"></div>
+    <div class="modal-btns">
+      <button id="btnAcctCancel" class="ghost">取消</button>
+      <button id="btnAcctSubmit" class="primary">登录</button>
+    </div>
+  </div>
+</div>
+
 <!-- 群管理弹层 -->
 <div id="groupModal" class="modal hidden">
   <div class="modal-box">
@@ -358,6 +388,7 @@
   </div>
 </div>
 
-<script src="app.js?v=V1184"></script>
+<script src="media.js?v=V1187"></script>
+<script src="app.js?v=V1187"></script>
 </body>
 </html>

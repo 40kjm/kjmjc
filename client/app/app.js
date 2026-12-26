@@ -13,10 +13,11 @@
   var chatName = '', chatLastId = 0, chatTimer = null, chatES = null, unread = 0;
   var me = null;                    // 我的资料（币/好友码/装扮）
   var profileNamed = false;         // 云端是否已确认昵称（以服务端为准，重装不丢）
-  var APP_VER = 'V11.8.4';          // 客户端本地版本，用于自动更新比对
+  var APP_VER = 'V11.8.7';          // 客户端本地版本，用于自动更新比对
   var deviceId = '';                // 本机持久设备凭证（服务端身份隔离，同网不串号）
   function devParam() { return deviceId ? '&device=' + enc(deviceId) : ''; }
   var catalog = [], myFriends = [], pmWith = null, pmLastId = 0, pmTimer = null;
+  var pageRestored = false;         // 启动恢复页面前不写本地页状态，避免被 openChapter 覆盖
 
   var $ = function (id) { return document.getElementById(id); };
 
@@ -156,16 +157,19 @@
     return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
 
-  function openChapter(w) {
+  function openChapter(w, keepPage) {
     for (var i = 0; i < chapters.length; i++) if (chapters[i].w === w) { cur = chapters[i]; break; }
     if (!cur) return;
-    prob = null;
-    switchPage('tutorial');
+    if (!keepPage) {
+      prob = null;
+      switchPage('tutorial');
+    }
     $('chapName').textContent = cur.name || ('第 ' + w + ' 章');
     $('probName').textContent = '教程';
     $('probCrumbWrap').classList.add('hidden');
     $('docView').textContent = cur.text;
     $('docView').classList.remove('hidden');
+    if (window.KjmMedia) window.KjmMedia.render(w, cur, $('docMedia'));
     $('editorWrap').classList.add('hidden');
     // 进章节：先只显示章节目录；loadProblems 成功后才切到题目列表（见 renderProblemList）
     $('chapterList').classList.remove('hidden');
@@ -229,6 +233,7 @@
     call('getProblem', { w: w, i: i }, function (r) {
       if (!r.ok) { note('取题失败：' + (r.error || '无响应'), 'out-err'); return; }
       prob = r; probW = w; probI = i;
+      try { localStorage.setItem('kjmLastProb', JSON.stringify({ w: w, i: i })); } catch (e) {}
       switchPage('code');
       $('probName').textContent = r.id || ('第 ' + (i + 1) + ' 题');
       $('probCrumbWrap').classList.remove('hidden');
@@ -728,6 +733,7 @@
     apiGet('/api/user?name=' + enc(myName()), function (d) {
       if (!d.ok) return;
       me = d;
+      updateAcctUI(d.account);
       chatName = d.name || chatName;
       // 是否注册只看服务器按 IP 返回的状态；本地缓存不参与判断
       if (typeof d.named !== 'undefined') profileNamed = !!d.named;
@@ -1619,6 +1625,9 @@
     shop: 'pageShop', social: 'pageSocial', pm: 'pagePm'
   };
   function switchPage(which) {
+    if (!pageMap[which]) return;
+    if (which !== 'tutorial' && window.KjmMedia) window.KjmMedia.stop();
+    if (pageRestored) { try { localStorage.setItem('kjmCurPage', which); } catch (e) {} }
     for (var p in pageMap) {
       var el = $(pageMap[p]);
       if (el) el.classList.toggle('hidden', p !== which);
@@ -2281,6 +2290,18 @@
   }
 
   /* ---- 启动 ---- */
+  // 刷新/重启后回到上次所在页面；洛谷登录/提交回跳强制回代码页
+  var startPage = 'tutorial';
+  try { startPage = localStorage.getItem('kjmCurPage') || 'tutorial'; } catch (e) {}
+  if (!pageMap[startPage]) startPage = 'tutorial';
+  try {
+    if (/[?&]logged=1/.test(location.search) || qsHasSubmit()) startPage = 'code';
+  } catch (e) {}
+  function qsHasSubmit() {
+    var q = new URLSearchParams(location.search);
+    return !!(q.get('submitRid') || q.get('submitErr'));
+  }
+
   // 洛谷登录成功回跳：?logged=1
   try {
     if (/[?&]logged=1/.test(location.search)) {
@@ -2374,11 +2395,20 @@
             if (--left === 0) renderChapters();
           });
         });
-        // 定位到已学的最新一章
+        // 定位到已学的最新一章（不强行切页，页面由 startPage 决定）
         var openW = 0;
         for (var k in readSet) if (readSet[k] && Number(k) > openW) openW = Number(k);
-        if (chapters.length) openChapter(openW <= chapters.length - 1 ? openW : chapters[0].w);
+        if (chapters.length) openChapter(openW <= chapters.length - 1 ? openW : chapters[0].w, startPage !== 'tutorial');
         status('教程已载入 ' + chapters.length + ' 章');
+        // 恢复刷新前的页面（商城/聊天/我的/测试/代码），避免软刷新被踢回教程
+        pageRestored = true;
+        switchPage(startPage);
+        if (startPage === 'code') {
+          try {
+            var lp = JSON.parse(localStorage.getItem('kjmLastProb') || 'null');
+            if (lp && lp.w > 0 && lp.i >= 0) openProblem(lp.w, lp.i);
+          } catch (e) {}
+        }
         // 拉个人资料（签到 + 装扮）
         refreshMe(function () { loadShop(); });
         // 自动检查官网更新
@@ -2387,6 +2417,8 @@
     });
   }).catch(function (e) {
     note('教程载入失败：' + e.message, 'out-err');
+    pageRestored = true;
+    switchPage(startPage);
   });
   });
 
@@ -2420,6 +2452,61 @@
       var f = file.files && file.files[0];
       if (!f) return;
       uploadGroupAvatar(f, curGroup, function () { file.value = ''; });
+    };
+  })();
+
+  /* ---- 账号：登录 / 注册 / 退出（换电脑同步数据） ---- */
+  function updateAcctUI(acc) {
+    var info = $('acctInfo'), btn = $('btnAcctAuth'), out = $('btnAcctLogout');
+    if (!info || !btn || !out) return;
+    if (acc && acc.user) {
+      info.textContent = '已登录账号：' + acc.name + '（' + acc.user + '）';
+      info.className = 'acct-info bound';
+      btn.textContent = '切换账号';
+      out.classList.remove('hidden');
+    } else {
+      info.textContent = '未绑定账号 · 仅本机';
+      info.className = 'acct-info';
+      btn.textContent = '登录 / 注册';
+      out.classList.add('hidden');
+    }
+  }
+  (function initAccount() {
+    var modal = $('acctModal'), msg = $('acctMsg'), mode = 'login';
+    if (!modal) return;
+    function setMode(m) {
+      mode = m;
+      msg.textContent = ''; msg.className = 'acct-msg';
+      $('btnAcctTabLogin').className = m === 'login' ? 'primary small' : 'ghost small';
+      $('btnAcctTabReg').className = m === 'register' ? 'primary small' : 'ghost small';
+      $('btnAcctSubmit').textContent = m === 'login' ? '登录' : '注册并同步本机进度';
+      $('acctPass').setAttribute('autocomplete', m === 'login' ? 'current-password' : 'new-password');
+      $('acctAdminPass').classList.toggle('hidden', m !== 'register');
+    }
+    $('btnAcctAuth').onclick = function () { setMode('login'); modal.classList.remove('hidden'); };
+    $('btnAcctCancel').onclick = function () { modal.classList.add('hidden'); };
+    $('btnAcctTabLogin').onclick = function () { setMode('login'); };
+    $('btnAcctTabReg').onclick = function () { setMode('register'); };
+    $('btnAcctSubmit').onclick = function () {
+      var u = ($('acctUser').value || '').trim(), p = $('acctPass').value || '';
+      if (!u || !p) { msg.textContent = '请输入用户名和密码'; return; }
+      msg.textContent = '处理中…'; msg.className = 'acct-msg';
+      var body = { user: u, pass: p };
+      if (mode === 'register' && $('acctAdminPass').value) body.adminPass = $('acctAdminPass').value;
+      apiPost('/api/account/' + (mode === 'login' ? 'login' : 'register'),
+        body, function (r) {
+          if (!r || !r.ok) { msg.textContent = (r && r.error) || '操作失败'; msg.className = 'acct-msg'; return; }
+          try { localStorage.setItem('kjmChatName', r.name); } catch (e) {}
+          modal.classList.add('hidden');
+          location.reload();
+        });
+    };
+    $('btnAcctLogout').onclick = function () {
+      apiPost('/api/account/logout', {}, function (r) {
+        if (!r || !r.ok) { note('退出失败'); return; }
+        try { localStorage.setItem('kjmChatName', r.name || '同学'); } catch (e) {}
+        location.reload();
+      });
     };
   })();
 
