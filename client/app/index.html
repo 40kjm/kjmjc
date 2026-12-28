@@ -6,7 +6,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <title>kjm IDE</title>
-<link rel="stylesheet" href="style.css?v=V1188">
+<link rel="stylesheet" href="style.css?v=V1190">
 </head>
 <body>
 <div id="app">
@@ -62,6 +62,7 @@
       <div id="bigTabs" class="big-tabs">
         <button class="big-tab active" data-page="tutorial">教程</button>
         <button class="big-tab" data-page="exam">测试</button>
+        <button class="big-tab" data-page="exams">真题</button>
         <button class="big-tab" data-page="code">代码</button>
         <button class="big-tab" data-page="chat">聊天 <span id="chatDot" class="chat-dot hidden"></span></button>
         <button class="big-tab" data-page="shop">商城</button>
@@ -111,6 +112,29 @@
             <section class="exam-main">
               <div id="examCustomBody" class="exam-body"><div class="muted">选择左侧测试开始</div></div>
             </section>
+          </div>
+        </div>
+
+        <!-- 真题库页：GESP / CSP-J / CSP-S / CSP-X 全部真题 + 逐题解题指导 -->
+        <div id="pageExams" class="page hidden">
+          <div class="ex-bar">
+            <select id="exCat" title="考试类别">
+              <option value="ALL">全部类别</option>
+              <option value="GESP">GESP</option>
+              <option value="CSP-J">CSP-J</option>
+              <option value="CSP-S">CSP-S</option>
+              <option value="CSP-X">CSP-X</option>
+            </select>
+            <select id="exYear" title="年份"><option value="ALL">全部年份</option></select>
+            <select id="exLevel" title="级别/省份"><option value="ALL">全部级别</option></select>
+            <input id="exKw" placeholder="搜索题号 / 标题 / 考点">
+            <span id="exCount" class="muted"></span>
+            <span class="spacer"></span>
+            <button id="exOpenCode" class="primary">进入做题</button>
+          </div>
+          <div id="exBody" class="ex-body">
+            <div id="examList" class="exam-list"></div>
+            <div id="examGuide" class="exam-guide"></div>
           </div>
         </div>
 
@@ -388,7 +412,8 @@
   </div>
 </div>
 
-<script src="media.js?v=V1188"></script>
-<script src="app.js?v=V1188"></script>
+<script src="media.js?v=V1190"></script>
+<script src="guide.js?v=V1190"></script>
+<script src="app.js?v=V1190"></script>
 </body>
 </html>

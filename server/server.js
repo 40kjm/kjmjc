@@ -124,7 +124,7 @@ const FAVICON_FILE = path.join(__dirname, 'public', 'favicon.jpg');
 const CLIENT_FILE = path.join(__dirname, 'public', 'kjm.exe');
 const DESKTOP_FILE = path.join(__dirname, 'public', 'kjm-ide.zip');
 const SETUP_FILE = path.join(__dirname, 'public', 'kjm-setup.exe');
-const DESKTOP_VER = process.env.DESKTOP_VER || 'V11.8.8';
+const DESKTOP_VER = process.env.DESKTOP_VER || 'V11.9.0';
 const CLIENT_VER = process.env.CLIENT_VER || 'V8.4.1';
 let FAVICON_BUF = null;
 try {
@@ -1271,6 +1271,16 @@ const CHANGELOG = [
   {
     group: '客户端（c++教程）',
     list: [
+      {
+        ver: 'V11.9.0',
+        date: '2026-12-28',
+        name: 'GESP/CSP 全真题库 / 逐题解题指导 / 更多可内嵌可视化站点',
+        items: [
+          '新增「真题」标签，收录洛谷已收录的 GESP 全部 216 题、CSP-J 40 题、CSP-S 39 题、CSP-X 40 题，可按类别/年份/级别/关键词筛选，点开直接看题面并写代码提交',
+          '每一道题（含原有题库 155 道）新增详细解题指导：洛谷真实考点标签、分步算法思路、配套教程跳转、易错自检与洛谷题解/讨论直达；只给思路不直接给答案代码',
+          '内嵌可视化网页扩至 15 个：新增 Sort Visualizer、Algorithm Visualizer、labuladong、Python Tutor、Big-O 复杂度速查等，按章节自动匹配',
+        ],
+      },
       {
         ver: 'V11.8.8',
         date: '2026-12-28',

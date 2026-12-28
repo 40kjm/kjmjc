@@ -13,7 +13,7 @@
   var chatName = '', chatLastId = 0, chatTimer = null, chatES = null, unread = 0;
   var me = null;                    // 我的资料（币/好友码/装扮）
   var profileNamed = false;         // 云端是否已确认昵称（以服务端为准，重装不丢）
-  var APP_VER = 'V11.8.8';          // 客户端本地版本，用于自动更新比对
+  var APP_VER = 'V11.9.0';          // 客户端本地版本，用于自动更新比对
   var deviceId = '';                // 本机持久设备凭证（服务端身份隔离，同网不串号）
   function devParam() { return deviceId ? '&device=' + enc(deviceId) : ''; }
   var catalog = [], myFriends = [], pmWith = null, pmLastId = 0, pmTimer = null;
@@ -229,6 +229,72 @@
     });
   }
 
+  var probGuideInfo = null, probStatementHtml = '';
+  function showProbStatement() {
+    $('probInfo').innerHTML = probStatementHtml +
+      (probGuideInfo && window.KjmGuide
+        ? '<button class="prob-guide-btn" id="btnProbGuide">查看详细解题指导（只给思路，不直接出答案）</button>' : '');
+    var b = $('btnProbGuide');
+    if (b) b.onclick = showProbGuide;
+  }
+  function showProbGuide() {
+    if (!probGuideInfo || !window.KjmGuide) return;
+    $('probInfo').innerHTML = '<button class="prob-guide-btn" id="btnProbBack">‹ 返回题面</button>' +
+      window.KjmGuide.build(probGuideInfo);
+    var b = $('btnProbBack');
+    if (b) b.onclick = showProbStatement;
+    var cs = $('probInfo').querySelectorAll('[data-guide-ch]');
+    for (var i = 0; i < cs.length; i++) {
+      cs[i].onclick = function () {
+        openChapter(Number(this.getAttribute('data-guide-ch')));
+      };
+    }
+  }
+  function tagNamesOf(ids) {
+    var D = window.KjmExamBank && window.KjmExamBank.data;
+    if (!D || !D.tags || !ids) return [];
+    var out = [];
+    for (var i = 0; i < ids.length; i++) if (D.tags[String(ids[i])]) out.push(D.tags[String(ids[i])]);
+    return out;
+  }
+  function guideOfBank(r, w) {
+    var D = window.KjmExamBank && window.KjmExamBank.data;
+    var b = D && D.bank && D.bank[r.id];
+    return {
+      id: r.id, title: r.title, dif: r.dif || (b && b.dif) || '',
+      tags: tagNamesOf(b ? b.tags : []), w: w != null ? w : (b ? b.w : null),
+      chapters: chapters
+    };
+  }
+  function guideOfExam(rec) {
+    return {
+      id: rec.id, title: rec.title, cat: rec.cat, yr: rec.yr, mo: rec.mo, lvl: rec.lvl,
+      dif: rec.dif, rate: rec.rate, tags: tagNamesOf(rec.tags), chapters: chapters
+    };
+  }
+  function renderProblemPanel(p, gInfo) {
+    probGuideInfo = gInfo || null;
+    var info = '【' + (p.title || '') + '】 ' + (p.dif || '') + '\n' +
+               '题号：' + (p.id || '') + '\n' +
+               '地址：' + (p.url || '') + '\n\n题目详情加载中...';
+    probStatementHtml = esc(info);
+    showProbStatement();
+    call('getStatement', { pid: p.id }, function (s) {
+      if (!s.ok) { probStatementHtml = esc(info + '\n（题面加载失败，可点下方解题指导里的「洛谷题面」查看）'); showProbStatement(); return; }
+      var t = '【' + (p.title || '') + '】 ' + (p.dif || '') + '　' + (p.url || '') + '\n\n';
+      if (s.desc) t += '【题面】\n' + s.desc + '\n\n';
+      if (s.input) t += '【输入】\n' + s.input + '\n\n';
+      if (s.output) t += '【输出】\n' + s.output + '\n\n';
+      if (s.samples && s.samples.length) {
+        t += '【样例】\n';
+        for (var k = 0; k < s.samples.length; k++) {
+          t += '样例 ' + (k + 1) + '\n输入:\n' + s.samples[k][0] + '\n输出:\n' + s.samples[k][1] + '\n';
+        }
+      }
+      probStatementHtml = esc(t);
+      showProbStatement();
+    });
+  }
   function openProblem(w, i) {
     call('getProblem', { w: w, i: i }, function (r) {
       if (!r.ok) { note('取题失败：' + (r.error || '无响应'), 'out-err'); return; }
@@ -239,24 +305,7 @@
       $('probCrumbWrap').classList.remove('hidden');
       $('docView').classList.add('hidden');
       $('editorWrap').classList.remove('hidden');
-      var info = '【' + (r.title || '') + '】 ' + (r.dif || '') + '\n' +
-                 '题号：' + (r.id || '') + '\n' +
-                 '地址：' + (r.url || '') + '\n\n题目详情加载中...';
-      $('probInfo').textContent = info;
-      call('getStatement', { pid: r.id }, function (s) {
-        if (!s.ok) { $('probInfo').textContent = info + '\n（题面加载失败）'; return; }
-        var t = '【' + (r.title || '') + '】 ' + (r.dif || '') + '　' + (r.url || '') + '\n\n';
-        if (s.desc) t += '【题面】\n' + s.desc + '\n\n';
-        if (s.input) t += '【输入】\n' + s.input + '\n\n';
-        if (s.output) t += '【输出】\n' + s.output + '\n\n';
-        if (s.samples && s.samples.length) {
-          t += '【样例】\n';
-          for (var k = 0; k < s.samples.length; k++) {
-            t += '样例 ' + (k + 1) + '\n输入:\n' + s.samples[k][0] + '\n输出:\n' + s.samples[k][1] + '\n';
-          }
-        }
-        $('probInfo').textContent = t;
-      });
+      renderProblemPanel(r, guideOfBank(r, w));
       call('saveProgress', { w: w, i: i });
       if (!state.online) markDone(w, r.id);      // 离线模式按打开题目算完成
       syncProgressCloud();
@@ -267,6 +316,133 @@
       });
     });
   }
+  function openExamProblem(rec) {
+    prob = { id: rec.id, title: rec.title, dif: window.KjmGuide ? window.KjmGuide.difName(rec.dif) : '',
+             url: 'https://www.luogu.com.cn/problem/' + rec.id };
+    probW = -1; probI = -1;
+    switchPage('code');
+    $('probName').textContent = rec.id;
+    $('probCrumbWrap').classList.remove('hidden');
+    $('docView').classList.add('hidden');
+    $('editorWrap').classList.remove('hidden');
+    renderProblemPanel(prob, guideOfExam(rec));
+    if (editor) editor.setValue(defaultCode());
+    else { pendingCode = defaultCode(); initEditor(); }
+    note('已打开真题 ' + rec.id + '，可在「运行 / 样例测试 / 提交」中验证', 'out-dim');
+  }
+
+  /* ---- 真题库（GESP / CSP-J / CSP-S / CSP-X 全部真题 + 逐题解题指导） ---- */
+  window.KjmExamBank = {
+    data: null,
+    sel: null,
+    loading: false,
+    init: function () {
+      if (this.data) { this.render(); return; }
+      if (this.loading) return;
+      this.loading = true;
+      var self = this;
+      fetch('exams.json').then(function (r) { return r.json(); }).then(function (d) {
+        self.data = d; self.loading = false;
+        if (window.KjmGuide) window.KjmGuide.chapters = chapters;
+        var years = {}, cats = {};
+        for (var i = 0; i < d.exams.length; i++) {
+          years[d.exams[i].yr] = 1;
+          cats[d.exams[i].cat] = 1;
+        }
+        var ysel = $('exYear');
+        Object.keys(years).sort().reverse().forEach(function (y) {
+          var o = document.createElement('option'); o.value = y; o.textContent = y + ' 年'; ysel.appendChild(o);
+        });
+        self.bind();
+        self.refreshLevels();
+        self.render();
+      }).catch(function (e) {
+        self.loading = false;
+        $('examGuide').innerHTML = '<div class="ex-empty">真题库加载失败：' + esc(e.message) + '</div>';
+      });
+    },
+    bind: function () {
+      var self = this;
+      $('exCat').onchange = function () { self.refreshLevels(); self.render(); };
+      $('exYear').onchange = function () { self.refreshLevels(); self.render(); };
+      $('exLevel').onchange = function () { self.render(); };
+      $('exKw').oninput = function () { self.render(); };
+      $('exOpenCode').onclick = function () { if (self.sel) openExamProblem(self.sel); else note('先选一道真题', 'out-err'); };
+    },
+    refreshLevels: function () {
+      var cat = $('exCat').value, yr = $('exYear').value, lv = {}, sel = $('exLevel');
+      var prev = sel.value;
+      for (var i = 0; i < this.data.exams.length; i++) {
+        var e = this.data.exams[i];
+        if (cat !== 'ALL' && e.cat !== cat) continue;
+        if (yr !== 'ALL' && String(e.yr) !== yr) continue;
+        lv[e.lvl || '全国'] = 1;
+      }
+      sel.innerHTML = '<option value="ALL">全部级别</option>';
+      Object.keys(lv).sort().forEach(function (k) {
+        var o = document.createElement('option'); o.value = k; o.textContent = k; sel.appendChild(o);
+      });
+      if (lv[prev]) sel.value = prev;
+    },
+    render: function () {
+      if (!this.data) return;
+      if (window.KjmGuide) window.KjmGuide.chapters = chapters;
+      var cat = $('exCat').value, yr = $('exYear').value, lvl = $('exLevel').value;
+      var kw = ($('exKw').value || '').trim().toLowerCase();
+      var list = [];
+      for (var i = 0; i < this.data.exams.length; i++) {
+        var e = this.data.exams[i];
+        if (cat !== 'ALL' && e.cat !== cat) continue;
+        if (yr !== 'ALL' && String(e.yr) !== yr) continue;
+        if (lvl !== 'ALL' && (e.lvl || '全国') !== lvl) continue;
+        if (kw) {
+          var tn = tagNamesOf(e.tags).join(' ');
+          if ((e.id + ' ' + e.title + ' ' + tn).toLowerCase().indexOf(kw) < 0) continue;
+        }
+        list.push(e);
+      }
+      $('exCount').textContent = '共 ' + list.length + ' 题 / 收录 ' + this.data.exams.length + ' 题';
+      var box = $('examList'), html = '';
+      for (var j = 0; j < list.length; j++) {
+        var q = list[j], tgs = tagNamesOf(q.tags).slice(0, 4);
+        html += '<div class="exam-item' + (this.sel && this.sel.id === q.id ? ' on' : '') + '" data-id="' + esc(q.id) + '">' +
+          '<div class="ex-top"><span class="ex-pid">' + esc(q.id) + '</span><span>' + esc(q.cat) + (q.yr ? ' ' + q.yr : '') +
+          (q.mo && q.cat === 'GESP' ? '.' + String(q.mo).padStart(2, '0') : '') +
+          (q.lvl ? ' ' + esc(q.lvl) : '') + '</span><span class="spacer"></span><span>' + esc(window.KjmGuide.difName(q.dif)) + '</span></div>' +
+          '<div class="ex-title">' + esc(window.KjmGuide.stripPrefix(q.title)) + '</div>' +
+          (tgs.length ? '<div class="ex-tags">' + tgs.map(function (t) { return '<span>' + esc(t) + '</span>'; }).join('') + '</div>' : '') +
+          '</div>';
+      }
+      box.innerHTML = html || '<div class="ex-empty">没有匹配的真题</div>';
+      var items = box.querySelectorAll('.exam-item'), self = this;
+      for (var k = 0; k < items.length; k++) {
+        items[k].onclick = function () {
+          var pid = this.getAttribute('data-id');
+          for (var z = 0; z < list.length; z++) if (list[z].id === pid) { self.select(list[z]); break; }
+        };
+      }
+      if (list.length && (!this.sel || list.indexOf(this.sel) < 0)) this.select(list[0]);
+      else if (this.sel) this.showGuide(this.sel);
+      else $('examGuide').innerHTML = '<div class="ex-empty">选择左侧真题查看详细解题指导</div>';
+    },
+    select: function (rec) {
+      this.sel = rec;
+      var its = $('examList').querySelectorAll('.exam-item');
+      for (var i = 0; i < its.length; i++) its[i].classList.toggle('on', its[i].getAttribute('data-id') === rec.id);
+      this.showGuide(rec);
+    },
+    showGuide: function (rec) {
+      var box = $('examGuide');
+      box.innerHTML = window.KjmGuide.build(guideOfExam(rec)) +
+        '<div style="margin-top:10px"><button class="media-btn primary" id="exGoCode">打开 ' + esc(rec.id) + ' 开始写代码</button></div>';
+      var b = $('exGoCode');
+      if (b) b.onclick = function () { openExamProblem(rec); };
+      var cs = box.querySelectorAll('[data-guide-ch]');
+      for (var i = 0; i < cs.length; i++) {
+        cs[i].onclick = function () { openChapter(Number(this.getAttribute('data-guide-ch'))); };
+      }
+    }
+  };
 
   function defaultCode() {
     return '#include <bits/stdc++.h>\nusing namespace std;\n\nint main(){\n    \n    return 0;\n}\n';
@@ -1619,9 +1795,9 @@
     note('改名请到「我的」页确认（首次免费，之后用改名卡）', 'out-dim');
   }
 
-  // 大标签页：tutorial / exam / code / chat / shop / social / pm
+  // 大标签页：tutorial / exam / exams / code / chat / shop / social / pm
   var pageMap = {
-    tutorial: 'pageTutorial', exam: 'pageExam', code: 'pageCode', chat: 'pageChat',
+    tutorial: 'pageTutorial', exam: 'pageExam', exams: 'pageExams', code: 'pageCode', chat: 'pageChat',
     shop: 'pageShop', social: 'pageSocial', pm: 'pagePm'
   };
   function switchPage(which) {
@@ -1649,6 +1825,7 @@
     if (which === 'shop') { shopView('shop'); refreshMe(); loadShop(); loadVip(); }
     if (which === 'social') { refreshMe(); loadFriends(); syncProfileName(); }
     if (which === 'exam') { showExamHome(); }
+    if (which === 'exams' && window.KjmExamBank) window.KjmExamBank.init();
   }
   function switchBottom(which) { switchPage(which); }
   function switchTab(which) { switchPage(which); }
@@ -2372,9 +2549,16 @@
   }
 
   loadLocalBank(function () {
+  // 预加载真题库与逐题考点（不影响教程启动，加载完即给全部题目提供解题指导）
+  fetch('exams.json').then(function (r) { return r.json(); }).then(function (d) {
+    window.KjmExamBank.data = d;
+    if (window.KjmGuide) window.KjmGuide.chapters = chapters;
+  }).catch(function () {});
+
   fetch('tutorial.json').then(function (r) { return r.json(); }).then(function (d) {
     state.chapters = d.chapters || [];
     chapters = state.chapters;
+    if (window.KjmGuide) window.KjmGuide.chapters = chapters;
     // 先问宿主拿旧进度，再渲染章节（顺序解锁）
     call('getProgress', {}, function (p) {
       if (p.ok && p.read) {

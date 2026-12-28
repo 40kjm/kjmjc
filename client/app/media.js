@@ -19,25 +19,41 @@
     39: ['seg'], 40: ['seg'], 41: ['seg'], 42: ['knap01'], 43: ['knap01'],
     44: ['knap01'], 45: ['lis'], 46: ['knap01']
   };
-  // 每章推荐的内嵌交互可视化网页（Visualgo 中文版，允许 iframe 嵌入）
+  // 每章推荐的内嵌交互可视化网页（均已实测无 X-Frame-Options / frame-ancestors 限制）
   var VG = 'https://visualgo.net/zh/';
-  var CHAPTER_WEB = {
-    10: VG + 'list', 11: VG + 'list', 15: VG + 'sorting', 16: VG + 'list',
-    17: VG + 'bst', 18: VG + 'heap', 19: VG + 'sorting', 22: VG + 'sorting',
-    23: VG + 'sorting', 30: VG + 'bst', 31: VG + 'graphds', 32: VG + 'graphds',
-    33: VG + 'graphds', 34: VG + 'graphds', 35: VG + 'graphds', 36: VG + 'mst',
-    37: VG + 'graphds', 39: VG + 'bst', 41: VG + 'bst'
-  };
   var WEB_PRESETS = [
-    { name: '排序 sorting', url: VG + 'sorting' },
-    { name: '链表 list', url: VG + 'list' },
-    { name: '二叉搜索树 bst', url: VG + 'bst' },
-    { name: '堆 heap', url: VG + 'heap' },
-    { name: '图 graphds', url: VG + 'graphds' },
-    { name: '最小生成树 mst', url: VG + 'mst' },
-    { name: 'Visualgo 中文', url: 'https://visualgo.net/zh' },
-    { name: 'Visualgo EN', url: 'https://visualgo.net/en' }
+    { name: 'VisuAlgo·排序', url: VG + 'sorting' },
+    { name: 'VisuAlgo·链表', url: VG + 'list' },
+    { name: 'VisuAlgo·二叉搜索树', url: VG + 'bst' },
+    { name: 'VisuAlgo·堆', url: VG + 'heap' },
+    { name: 'VisuAlgo·图', url: VG + 'graphds' },
+    { name: 'VisuAlgo·最小生成树', url: VG + 'mst' },
+    { name: 'VisuAlgo·最短路', url: VG + 'sssp' },
+    { name: 'VisuAlgo·并查集', url: VG + 'graphds' },
+    { name: 'Sort Visualizer·19种排序', url: 'https://www.sortvisualizer.com' },
+    { name: 'Algorithm Visualizer·代码动画', url: 'https://algorithm-visualizer.org/' },
+    { name: 'labuladong·算法可视化', url: 'https://labuladong.online/algo/' },
+    { name: 'Python Tutor·单步执行', url: 'https://pythontutor.com/' },
+    { name: 'Big-O 复杂度速查', url: 'https://www.bigocheatsheet.com/' },
+    { name: 'VisuAlgo·中文首页', url: 'https://visualgo.net/zh' },
+    { name: 'VisuAlgo·EN', url: 'https://visualgo.net/en' }
   ];
+  var CHAPTER_WEB = {
+    1: 'https://labuladong.online/algo/', 2: 'https://pythontutor.com/',
+    3: 'https://pythontutor.com/', 4: 'https://pythontutor.com/',
+    10: VG + 'list', 11: VG + 'list', 15: VG + 'sorting', 16: VG + 'list',
+    17: VG + 'bst', 18: VG + 'heap', 19: 'https://www.sortvisualizer.com',
+    20: VG + 'graphds', 22: 'https://www.sortvisualizer.com', 23: 'https://www.sortvisualizer.com',
+    24: 'https://www.bigocheatsheet.com/', 25: 'https://www.bigocheatsheet.com/',
+    26: 'https://www.bigocheatsheet.com/',
+    27: 'https://labuladong.online/algo/', 28: 'https://labuladong.online/algo/',
+    29: 'https://labuladong.online/algo/', 30: VG + 'bst',
+    31: VG + 'graphds', 32: VG + 'graphds', 33: VG + 'graphds', 34: VG + 'graphds',
+    35: VG + 'sssp', 36: VG + 'mst', 37: VG + 'graphds', 38: VG + 'graphds',
+    39: VG + 'bst', 40: VG + 'bst', 41: VG + 'bst',
+    42: 'https://www.bigocheatsheet.com/', 43: 'https://www.bigocheatsheet.com/',
+    45: 'https://algorithm-visualizer.org/', 46: 'https://labuladong.online/algo/'
+  };
   function safeWebUrl(s) {
     var v = String(s || '').trim();
     return /^https?:\/\/[^\s"'<>]+$/i.test(v) ? v : '';
@@ -506,8 +522,8 @@
       '</div><div class="anim-desc" id="animDesc"></div>' +
       '</div></div></div>' +
       '<div class="media-box web-box">' +
-      '<div class="media-head" style="margin-bottom:6px"><span class="media-title" style="font-size:13px">交互可视化网页（Visualgo）</span>' +
-      '<span class="media-sub">点选专题或粘贴网址内嵌，直接操作动画理解算法；若站点禁止嵌入请用「新窗口打开」</span></div>' +
+      '<div class="media-head" style="margin-bottom:6px"><span class="media-title" style="font-size:13px">交互可视化网页（15 个站点）</span>' +
+      '<span class="media-sub">VisuAlgo / Sort Visualizer / Algorithm Visualizer / labuladong / Python Tutor / Big-O 速查，点选或粘贴网址内嵌；外部站点打不开时用「新窗口打开」</span></div>' +
       '<div class="web-tabs">' + WEB_PRESETS.map(function (p) {
         return '<button class="media-btn' + (p.url === webUrl ? ' on' : '') + '" data-web="' + esc(p.url) + '">' + esc(p.name) + '</button>';
       }).join('') + '</div>' +
