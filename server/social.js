@@ -214,6 +214,8 @@ function blankRec(uid, name) {
       cardbg: 'card_default',
     },
     earned: { chapters: [], problems: [], chatDays: {} },
+    guidePaid: {},
+    guideSpent: 0,
     checkin: '',
   };
 }
@@ -231,6 +233,7 @@ function readRec(name) {
     if (!Array.isArray(earned.chapters)) earned.chapters = [];
     if (!Array.isArray(earned.problems)) earned.problems = [];
     if (!earned.chatDays || typeof earned.chatDays !== 'object') earned.chatDays = {};
+    const guidePaid = r.guidePaid && typeof r.guidePaid === 'object' && !Array.isArray(r.guidePaid) ? r.guidePaid : {};
     return {
       uid,
       name: cleanName(r.name),
@@ -249,6 +252,8 @@ function readRec(name) {
       owned,
       equipped: eq,
       earned,
+      guidePaid,
+      guideSpent: Math.max(0, Number(r.guideSpent) || 0),
       checkin: String(r.checkin || ''),
     };
   } catch (e) {
@@ -363,8 +368,93 @@ function allCatalog() {
   return CATALOG.concat(readCustomGoods());
 }
 
-/* ---------- 小白币规则 ---------- */
+/* ---------- 小白币规则：按难度发奖 / 按难度高价扣题解 ---------- */
 const RULE = { chapter: 10, problem: 5, checkin: 20, chat: 1, chatDailyMax: 20 };
+
+// 难度 1..7。关键：看题解的代价远高于做完一题的奖励（约 8~10 倍），
+// 只有真正把题做出来、把章学完才能把花掉的币赚回来，杜绝「光看题解不做题」。
+const DIF_TABLE = {
+  1: { name: '入门', reward: 12, guide: 90 },
+  2: { name: '普及-', reward: 18, guide: 140 },
+  3: { name: '普及/提高-', reward: 28, guide: 220 },
+  4: { name: '普及+/提高', reward: 42, guide: 320 },
+  5: { name: '提高+/省选-', reward: 65, guide: 480 },
+  6: { name: '省选/NOI-', reward: 95, guide: 700 },
+  7: { name: 'NOI/NOI+/CTSC', reward: 140, guide: 1000 }
+};
+const STR_DIF = [
+  [/noi\/noi\+|ctsc|noi\+/i, 7],
+  [/省选.*noi|noi.*省选/i, 6],
+  [/提高\+|省选/i, 5],
+  [/普及\+\/提高|提高\+\//i, 4],
+  [/普及\/提高|提高-/i, 3],
+  [/普及-/i, 2],
+  [/入门/i, 1]
+];
+function difLevel(d) {
+  if (typeof d === 'number' && isFinite(d)) return Math.max(1, Math.min(7, Math.round(d)));
+  const s = String(d == null ? '' : d).trim();
+  if (/^[0-8]$/.test(s)) return Math.max(1, Math.min(7, Number(s)));
+  for (const [re, lv] of STR_DIF) if (re.test(s)) return lv;
+  return 2; // 未定级按普及-处理
+}
+function difInfo(d) { return DIF_TABLE[difLevel(d)] || DIF_TABLE[2]; }
+function round5(n) { return Math.max(5, Math.round(n / 5) * 5); }
+// 三级阶梯引导：方向 35% / 关键步骤 35% / 完整引导 50%，越往后越贵
+const GUIDE_STEP_RATIO = { 1: 0.35, 2: 0.35, 3: 0.5 };
+function guideCost(level, dif) {
+  const lv = Math.max(1, Math.min(3, Math.round(Number(level) || 1)));
+  return round5(difInfo(dif).guide * GUIDE_STEP_RATIO[lv]);
+}
+function guideRule(dif) {
+  const info = difInfo(dif);
+  const costs = [guideCost(1, dif), guideCost(2, dif), guideCost(3, dif)];
+  return {
+    level: difLevel(dif), name: info.name, reward: info.reward,
+    baseGuide: info.guide, totalGuide: costs[0] + costs[1] + costs[2],
+    costs,
+    ratios: [GUIDE_STEP_RATIO[1], GUIDE_STEP_RATIO[2], GUIDE_STEP_RATIO[3]]
+  };
+}
+function rewardFor(kind, dif, chapterW) {
+  let d = dif;
+  if (kind === 'chapter' && (d == null || d === '')) {
+    const w = Number(chapterW) || 0;
+    d = w <= 12 ? 1 : w <= 26 ? 2 : w <= 36 ? 3 : w <= 46 ? 4 : 5;
+  }
+  return difInfo(d).reward;
+}
+function guideState(name, key) {
+  const r = touch(name);
+  return {
+    coins: r.coins,
+    guideSpent: r.guideSpent || 0,
+    paidLevel: Math.max(0, Number(r.guidePaid && r.guidePaid[String(key || '')]) || 0)
+  };
+}
+// 解锁一级引导：服务端按题目难度算价并扣币，同一题同一级只扣一次，重复查看免费
+function unlockGuide(name, key, level, dif) {
+  const k = String(key || '').slice(0, 80);
+  if (!k) return { ok: false, error: '缺少题目标识' };
+  const lv = Math.max(1, Math.min(3, Math.round(Number(level) || 1)));
+  const r = touch(name);
+  if (!r.guidePaid || typeof r.guidePaid !== 'object') r.guidePaid = {};
+  const paidLevel = Math.max(0, Number(r.guidePaid[k]) || 0);
+  if (paidLevel >= lv) return { ok: true, paid: false, cost: 0, coins: r.coins, paidLevel };
+  const cost = guideCost(lv, dif);
+  if (r.coins < cost) {
+    return {
+      ok: false, need: cost, coins: r.coins, paidLevel,
+      error: '小白币不够：本级题解需要 ' + cost + ' 币，你只有 ' + r.coins +
+        ' 币。做完题目/章节按难度加币，或每日签到领取；别光看题解。'
+    };
+  }
+  r.coins -= cost;
+  r.guidePaid[k] = lv;
+  r.guideSpent = (Number(r.guideSpent) || 0) + cost;
+  writeRec(r);
+  return { ok: true, paid: true, cost, coins: r.coins, paidLevel: lv, spent: r.guideSpent };
+}
 
 function today() {
   const d = new Date();
@@ -372,14 +462,23 @@ function today() {
 }
 
 // progress 上传后调用：addRead/addDone 是本次新增的具体章/题（已由主服务校验过）
-function earnProgress(name, addedRead, addedDone) {
+// difMap: { chapters: { w: dif }, problems: { pid: dif } }，由主服务按题库/真题难度提供
+function earnProgress(name, addedRead, addedDone, difMap) {
   const r = touch(name);
+  const cmap = difMap && difMap.chapters ? difMap.chapters : {};
+  const pmap = difMap && difMap.problems ? difMap.problems : {};
   let gain = 0;
   for (const w of addedRead) {
-    if (r.earned.chapters.indexOf(w) < 0) { r.earned.chapters.push(w); gain += RULE.chapter; }
+    if (r.earned.chapters.indexOf(w) < 0) {
+      r.earned.chapters.push(w);
+      gain += rewardFor('chapter', cmap[w], w);
+    }
   }
   for (const pid of addedDone) {
-    if (r.earned.problems.indexOf(pid) < 0) { r.earned.problems.push(pid); gain += RULE.problem; }
+    if (r.earned.problems.indexOf(pid) < 0) {
+      r.earned.problems.push(pid);
+      gain += rewardFor('problem', pmap[pid]);
+    }
   }
   if (gain) { r.coins += gain; writeRec(r); }
   return gain;
@@ -1415,7 +1514,8 @@ function adminDelOwned(uid, itemId) {
 }
 
 module.exports = {
-  CATALOG, RULE, cleanName, uidOf, uidOfIp, ipName, setIpName, isNamed, cloudSetName, codeOf, ensureCode,
+  CATALOG, RULE, DIF_TABLE, difLevel, difInfo, guideCost, guideRule, guideState, unlockGuide,
+  cleanName, uidOf, uidOfIp, ipName, setIpName, isNamed, cloudSetName, codeOf, ensureCode,
   earnProgress, dailyCheckin, earnChat,
   profile, addFriend, friendList, removeFriend, searchUsers,
   sendPm, listPm, pmInbox, transfer,

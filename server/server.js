@@ -124,7 +124,7 @@ const FAVICON_FILE = path.join(__dirname, 'public', 'favicon.jpg');
 const CLIENT_FILE = path.join(__dirname, 'public', 'kjm.exe');
 const DESKTOP_FILE = path.join(__dirname, 'public', 'kjm-ide.zip');
 const SETUP_FILE = path.join(__dirname, 'public', 'kjm-setup.exe');
-const DESKTOP_VER = process.env.DESKTOP_VER || 'V11.9.0';
+const DESKTOP_VER = process.env.DESKTOP_VER || 'V11.10.0';
 const CLIENT_VER = process.env.CLIENT_VER || 'V8.4.1';
 let FAVICON_BUF = null;
 try {
@@ -295,6 +295,44 @@ function saveContent(c) {
 }
 
 let CONTENT = loadContent();
+
+// 真题难度表（服务端权威，防客户端伪造难度少扣币）
+const EXAM_FILE = path.join(__dirname, 'content', 'exams.json');
+let EXAM_DIF = {};
+try {
+  const ex = JSON.parse(fs.readFileSync(EXAM_FILE, 'utf8'));
+  for (const q of ex.exams || []) if (q && q.id) EXAM_DIF[String(q.id)] = q.dif;
+} catch (e) { EXAM_DIF = {}; }
+
+// 章节与题目的难度映射：章节取该章题目平均难度，无题章节按章节阶段估算
+let DIFF_MAP = null;
+function difficultyMap() {
+  if (DIFF_MAP) return DIFF_MAP;
+  const chapters = {};
+  const problems = {};
+  for (const p of allProblemsCached()) {
+    if (p && p.id) problems[String(p.id)] = p.dif;
+  }
+  for (const q of Object.keys(EXAM_DIF)) problems[q] = EXAM_DIF[q];
+  for (const c of (CONTENT.chapters || [])) {
+    const ps = problemsOfChapter(c.w);
+    if (ps.length) {
+      let sum = 0;
+      for (const p of ps) sum += social.difLevel(p.dif);
+      chapters[c.w] = Math.max(1, Math.min(7, Math.round(sum / ps.length)));
+    } else {
+      chapters[c.w] = c.w <= 12 ? 1 : c.w <= 26 ? 2 : c.w <= 36 ? 3 : c.w <= 46 ? 4 : 5;
+    }
+  }
+  DIFF_MAP = { chapters, problems };
+  return DIFF_MAP;
+}
+function authoritativeDif(pid) {
+  const k = String(pid || '').toUpperCase().replace(/^W/, 'B');
+  const direct = difficultyMap().problems[k] || difficultyMap().problems[String(pid || '')];
+  if (direct != null) return direct;
+  return 2; // 未收录题按普及-
+}
 
 /* ------------------------------ 聊天室 ------------------------------ */
 
@@ -767,7 +805,7 @@ function readRecord(uid) {
         ip: String(r.ip || ''),
         ua: String(r.ua || ''),
         logs: Array.isArray(r.logs) ? r.logs.slice(-50) : [],
-        // 社交字段：进度写入时必须原样带回，否则会把小白币/好友/好友码/改名卡冲掉
+        // 社交字段：进度写入时必须原样带回，否则会把小白币/好友/好友码/改名卡/题解解锁冲掉
         coins: Number(r.coins) || 0,
         fcode: String(r.fcode || ''),
         renameCards: Number(r.renameCards) || 0,
@@ -775,6 +813,8 @@ function readRecord(uid) {
         owned: Array.isArray(r.owned) ? r.owned : [],
         equipped: r.equipped && typeof r.equipped === 'object' ? r.equipped : {},
         earned: r.earned && typeof r.earned === 'object' ? r.earned : {},
+        guidePaid: r.guidePaid && typeof r.guidePaid === 'object' && !Array.isArray(r.guidePaid) ? r.guidePaid : {},
+        guideSpent: Math.max(0, Number(r.guideSpent) || 0),
         checkin: String(r.checkin || ''),
       };
     }
@@ -866,10 +906,14 @@ function mergeRecord(old, incoming) {
     ua: '',
     logs: [],
     coins: 0,
+    fcode: '',
+    renameCards: 0,
     friends: [],
     owned: [],
     equipped: {},
     earned: {},
+    guidePaid: {},
+    guideSpent: 0,
     checkin: '',
   };
   const readSet = new Set(base.read);
@@ -913,10 +957,14 @@ function mergeRecord(old, incoming) {
       logs,
       // 社交字段原样带回
       coins: base.coins || 0,
+      fcode: base.fcode || '',
+      renameCards: Number(base.renameCards) || 0,
       friends: base.friends || [],
       owned: base.owned || [],
       equipped: base.equipped || {},
       earned: base.earned || {},
+      guidePaid: base.guidePaid || {},
+      guideSpent: Number(base.guideSpent) || 0,
       checkin: base.checkin || '',
     },
     addRead,
@@ -1271,6 +1319,16 @@ const CHANGELOG = [
   {
     group: '客户端（c++教程）',
     list: [
+      {
+        ver: 'V11.10.0',
+        date: '2026-12-28',
+        name: '分级引导式题解 / 看题解按难度扣小白币 / 做题按难度加币',
+        items: [
+          '题解改为三级阶梯引导（方向提示 → 关键步骤 → 完整引导），只讲思路不直接给答案代码，另附洛谷题解、讨论、B 站与搜索等站外来源',
+          '查看引导明确提示扣币额与做完本题/本章可得的币；扣币按难度远高于奖励，同一题同一级只扣一次，禁止光看题解不做题',
+          '做完题、学完章的小白币奖励改为按难度发放，难度越高 reward 越高；作者设备免扣',
+        ],
+      },
       {
         ver: 'V11.9.0',
         date: '2026-12-28',
@@ -3989,6 +4047,38 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, prof);
     }
 
+    // 题解分级引导的价格表与当前用户解锁状态
+    if (req.method === 'GET' && p === '/api/guide/rules') {
+      const table = {};
+      for (let lv = 1; lv <= 7; lv++) table[lv] = social.guideRule(lv);
+      return sendJson(res, 200, { ok: true, table, rule: social.guideRule(2) });
+    }
+    if (req.method === 'GET' && p === '/api/guide/state') {
+      const pid = String(url.searchParams.get('pid') || '').slice(0, 80);
+      const dif = authoritativeDif(pid);
+      const st = social.guideState(socName, pid);
+      return sendJson(res, 200, {
+        ok: true, pid, dif: social.guideRule(dif),
+        paidLevel: st.paidLevel, coins: st.coins,
+        guideSpent: st.guideSpent, free: social.isGold(socIp, socName)
+      });
+    }
+    // 花小白币解锁一级题解引导：价格只由服务端按题目难度算，客户端传的 dif 不参与计费
+    if (req.method === 'POST' && p === '/api/guide/unlock') {
+      const buf = await readBody(req);
+      let j = {}; try { j = JSON.parse(buf.toString('utf8')); } catch (e) {}
+      const pid = String(j.pid || '').slice(0, 80);
+      const level = Math.max(1, Math.min(3, Math.round(Number(j.level) || 1)));
+      if (!pid) return sendJson(res, 400, { ok: false, error: '缺少题目标识' });
+      if (social.isGold(socIp, socName)) {
+        return sendJson(res, 200, { ok: true, free: true, paid: false, cost: 0, paidLevel: 3 });
+      }
+      const dif = authoritativeDif(pid);
+      const r = social.unlockGuide(socName, pid, level, dif);
+      if (r.ok) r.rule = social.guideRule(dif);
+      return sendJson(res, 200, r);
+    }
+
     // 搜索用户（好友码精确 / 昵称模糊）
     // 改名（花小白币，完整迁移进度/好友/私聊/群聊身份）
     // 云端设置昵称（首次免费，以 IP 为身份权威，写入 ipname 映射）
@@ -4441,7 +4531,7 @@ const server = http.createServer(async (req, res) => {
       const size = buildAndSave(merged);
       refreshIndexOne(merged, size);
 
-      // 学习赚币：只给本次真正新增的章/题，重复上传不重复发
+      // 学习赚币：只给本次真正新增的章/题，按各自难度发币，重复上传不重复发
       let coinGain = 0;
       if (!social.isGold(incoming.ip, name)) {
         try {
@@ -4449,7 +4539,7 @@ const server = http.createServer(async (req, res) => {
           const oldDone = new Set(old ? old.done : []);
           const newCh = incoming.read.filter((w) => !oldRead.has(w));
           const newPr = incoming.done.filter((pid) => !oldDone.has(pid));
-          coinGain = social.earnProgress(name, newCh, newPr);
+          coinGain = social.earnProgress(name, newCh, newPr, difficultyMap());
         } catch (e) {}
       }
 

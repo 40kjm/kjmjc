@@ -13,7 +13,7 @@
   var chatName = '', chatLastId = 0, chatTimer = null, chatES = null, unread = 0;
   var me = null;                    // 我的资料（币/好友码/装扮）
   var profileNamed = false;         // 云端是否已确认昵称（以服务端为准，重装不丢）
-  var APP_VER = 'V11.9.0';          // 客户端本地版本，用于自动更新比对
+  var APP_VER = 'V11.10.0';         // 客户端本地版本，用于自动更新比对
   var deviceId = '';                // 本机持久设备凭证（服务端身份隔离，同网不串号）
   function devParam() { return deviceId ? '&device=' + enc(deviceId) : ''; }
   var catalog = [], myFriends = [], pmWith = null, pmLastId = 0, pmTimer = null;
@@ -185,6 +185,7 @@
   function loadLocalBank(cb) {
     fetch('bank-local.json').then(function (r) { return r.json(); }).then(function (d) {
       if (d && typeof d === 'object') localBank = d;
+      if (window.KjmGuide) window.KjmGuide.bank = localBank;
     }).catch(function (e) {}).then(function () { if (cb) cb(); });
   }
 
@@ -229,26 +230,84 @@
     });
   }
 
+  /* ---- 分级解题引导：价格和解锁状态以服务端为准，不直接给答案 ---- */
+  var guideView = null;
+  function drawGuideView() {
+    if (!guideView || !window.KjmGuide) return;
+    var v = guideView, box = v.container;
+    var st = v.state || { rule: window.KjmGuide.rule(v.info.dif) };
+    box.innerHTML = (v.prefix || '') + window.KjmGuide.build(v.info, st) + (v.suffix || '');
+    var back = box.querySelector('#btnProbBack');
+    if (back) back.onclick = showProbStatement;
+    var go = box.querySelector('#exGoCode');
+    if (go) go.onclick = function () { openExamProblem(v.info); };
+    var cs = box.querySelectorAll('[data-guide-ch]');
+    for (var i = 0; i < cs.length; i++) {
+      cs[i].onclick = function () { openChapter(Number(this.getAttribute('data-guide-ch'))); };
+    }
+    var bs = box.querySelectorAll('[data-unlock]');
+    for (var j = 0; j < bs.length; j++) {
+      bs[j].onclick = function () { unlockGuideLevel(Number(this.getAttribute('data-unlock'))); };
+    }
+  }
+  function loadGuideState(info, container, prefix, suffix) {
+    if (!window.KjmGuide) return;
+    guideView = { info: info, container: container, prefix: prefix || '', suffix: suffix || '', state: null };
+    drawGuideView();   // 先显示扣币规则和价格，不等网络
+    if (!state.online) {
+      guideView.state = { free: true, paidLevel: 3, coins: 0, rule: window.KjmGuide.rule(info.dif) };
+      drawGuideView();
+      return;
+    }
+    var pid = String(info.id || '');
+    apiGet('/api/guide/state?pid=' + enc(pid), function (d) {
+      if (!d || !d.ok || !guideView || guideView.info !== info) return;
+      guideView.state = { coins: d.coins, paidLevel: d.paidLevel, free: d.free, rule: d.dif };
+      if (typeof d.coins === 'number') { if (me) me.coins = d.coins; $('coinsNum').textContent = d.coins; }
+      drawGuideView();
+    });
+  }
+  function unlockGuideLevel(lv) {
+    if (!guideView) return;
+    var v = guideView, rule = (v.state && v.state.rule) || window.KjmGuide.rule(v.info.dif);
+    var cost = rule.costs[lv - 1];
+    if (v.state && v.state.free) { note('作者设备免扣，已解锁', 'out-ok'); return; }
+    if (v.state && typeof v.state.coins === 'number' && v.state.coins < cost) {
+      note('小白币不够：解锁本级需 ' + cost + ' 币，当前 ' + v.state.coins +
+        ' 币。做完题目/学完章按难度加币，或每日签到领取，别光看题解。', 'out-err');
+      return;
+    }
+    if (!confirm('查看「第 ' + lv + ' 级引导」将扣除 ' + cost + ' 小白币（做完本题可得 ' + rule.reward +
+      ' 币，按难度计价，扣得比奖励多）。同一级只扣一次，重看免费。确定扣币解锁？')) return;
+    apiPost('/api/guide/unlock', { pid: String(v.info.id || ''), level: lv }, function (d) {
+      if (!d || !d.ok) { note((d && d.error) || '解锁失败，请稍后重试', 'out-err'); return; }
+      if (typeof d.coins === 'number') {
+        v.state = Object.assign({}, v.state || {}, { coins: d.coins, paidLevel: d.paidLevel, free: !!d.free, rule: d.rule || rule });
+        if (me) me.coins = d.coins;
+        $('coinsNum').textContent = d.coins;
+        if ($('shopCoins')) $('shopCoins').textContent = d.coins;
+        if ($('shopCoinsSide')) $('shopCoinsSide').textContent = d.coins;
+      } else if (v.state) {
+        v.state.paidLevel = Math.max(v.state.paidLevel || 0, d.paidLevel || lv);
+      }
+      note(d.paid ? ('已扣 ' + d.cost + ' 小白币解锁第 ' + lv + ' 级引导；做完本题可赚 ' + rule.reward + ' 币')
+        : '本级已解锁，重看不扣币', 'out-ok');
+      drawGuideView();
+    });
+  }
+
   var probGuideInfo = null, probStatementHtml = '';
   function showProbStatement() {
     $('probInfo').innerHTML = probStatementHtml +
       (probGuideInfo && window.KjmGuide
-        ? '<button class="prob-guide-btn" id="btnProbGuide">查看详细解题指导（只给思路，不直接出答案）</button>' : '');
+        ? '<button class="prob-guide-btn" id="btnProbGuide">查看分级解题指导（看题解扣小白币 · 按难度计价 · 不直接出答案）</button>' : '');
     var b = $('btnProbGuide');
     if (b) b.onclick = showProbGuide;
   }
   function showProbGuide() {
     if (!probGuideInfo || !window.KjmGuide) return;
-    $('probInfo').innerHTML = '<button class="prob-guide-btn" id="btnProbBack">‹ 返回题面</button>' +
-      window.KjmGuide.build(probGuideInfo);
-    var b = $('btnProbBack');
-    if (b) b.onclick = showProbStatement;
-    var cs = $('probInfo').querySelectorAll('[data-guide-ch]');
-    for (var i = 0; i < cs.length; i++) {
-      cs[i].onclick = function () {
-        openChapter(Number(this.getAttribute('data-guide-ch')));
-      };
-    }
+    loadGuideState(probGuideInfo, $('probInfo'),
+      '<button class="prob-guide-btn" id="btnProbBack">‹ 返回题面</button>', '');
   }
   function tagNamesOf(ids) {
     var D = window.KjmExamBank && window.KjmExamBank.data;
@@ -432,15 +491,8 @@
       this.showGuide(rec);
     },
     showGuide: function (rec) {
-      var box = $('examGuide');
-      box.innerHTML = window.KjmGuide.build(guideOfExam(rec)) +
-        '<div style="margin-top:10px"><button class="media-btn primary" id="exGoCode">打开 ' + esc(rec.id) + ' 开始写代码</button></div>';
-      var b = $('exGoCode');
-      if (b) b.onclick = function () { openExamProblem(rec); };
-      var cs = box.querySelectorAll('[data-guide-ch]');
-      for (var i = 0; i < cs.length; i++) {
-        cs[i].onclick = function () { openChapter(Number(this.getAttribute('data-guide-ch'))); };
-      }
+      loadGuideState(guideOfExam(rec), $('examGuide'), '',
+        '<div style="margin-top:10px"><button class="media-btn primary" id="exGoCode">打开 ' + esc(rec.id) + ' 开始写代码（做完按难度加小白币）</button></div>');
     }
   };
 
@@ -751,7 +803,12 @@
       read: readList(),
       done: doneList(),
       ver: APP_VER
-    }, function () {});
+    }, function (d) {
+      if (d && typeof d.coinGain === 'number' && d.coinGain > 0) {
+        note('学完章节 / 做完题目，按难度获得 +' + d.coinGain + ' 小白币', 'out-ok');
+        refreshMe();
+      }
+    });
   }
   // 启动时从云端恢复进度明细
   function restoreProgressCloud(cb) {
