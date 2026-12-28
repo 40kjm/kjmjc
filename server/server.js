@@ -124,7 +124,7 @@ const FAVICON_FILE = path.join(__dirname, 'public', 'favicon.jpg');
 const CLIENT_FILE = path.join(__dirname, 'public', 'kjm.exe');
 const DESKTOP_FILE = path.join(__dirname, 'public', 'kjm-ide.zip');
 const SETUP_FILE = path.join(__dirname, 'public', 'kjm-setup.exe');
-const DESKTOP_VER = process.env.DESKTOP_VER || 'V11.10.0';
+const DESKTOP_VER = process.env.DESKTOP_VER || 'V12.0.0';
 const CLIENT_VER = process.env.CLIENT_VER || 'V8.4.1';
 let FAVICON_BUF = null;
 try {
@@ -1320,7 +1320,7 @@ const CHANGELOG = [
     group: '客户端（c++教程）',
     list: [
       {
-        ver: 'V11.10.0',
+        ver: 'V12.0.0',
         date: '2026-12-28',
         name: '分级引导式题解 / 看题解按难度扣小白币 / 做题按难度加币',
         items: [
