@@ -124,7 +124,7 @@ const FAVICON_FILE = path.join(__dirname, 'public', 'favicon.jpg');
 const CLIENT_FILE = path.join(__dirname, 'public', 'kjm.exe');
 const DESKTOP_FILE = path.join(__dirname, 'public', 'kjm-ide.zip');
 const SETUP_FILE = path.join(__dirname, 'public', 'kjm-setup.exe');
-const DESKTOP_VER = process.env.DESKTOP_VER || 'V11.8.7';
+const DESKTOP_VER = process.env.DESKTOP_VER || 'V11.8.8';
 const CLIENT_VER = process.env.CLIENT_VER || 'V8.4.1';
 let FAVICON_BUF = null;
 try {
@@ -208,25 +208,20 @@ function deviceToken(req) {
   const s = String(h || '').toLowerCase();
   return /^[0-9a-f]{32}$/.test(s) ? s : '';
 }
-// 业务身份键：作者白名单 IP 优先（权威身份），否则优先设备 token，最后退回真实 IP
+// 业务身份键：作者设备凭证（dev:<token>）优先，其次设备绑定身份，最后退回真实 IP
 function clientIp(req) {
   if (req && req.__kjmIdent) return req.__kjmIdent;
   let out = '';
   const dv = deviceToken(req);
   const rip = realIp(req);
-  // 作者白名单 IP 继承作者身份：设备 token 变化、灌回数据、重装客户端都不会丢权限。
-  // 若该设备已显式绑定某个账号，则尊重账号绑定（作者账号本身也在作者白名单里）。
-  if (social.isGoldIp(rip)) {
-    const m0 = dv ? readDevices() : {};
-    const bound = dv ? String(m0[dv] || '') : '';
-    if (!bound || bound === rip || bound.indexOf('acct:') !== 0) {
-      if (dv && m0[dv] !== rip) { m0[dv] = rip; writeDevices(m0); }
-      out = rip;
-    } else out = bound;
+  const devIdent = dv ? 'dev:' + dv : '';
+  // 特权统一认设备凭证：只要该 dev:<token> 在作者白名单里，出口 IP 怎么变都是作者身份
+  if (devIdent && (social.isGoldIp(devIdent) || social.isAuthorIdent(devIdent))) {
+    out = devIdent;
   } else if (dv) {
     const m = readDevices();
     if (m[dv]) out = String(m[dv]);
-    else out = 'dev:' + dv;
+    else out = devIdent;
   } else out = rip;
   if (req) req.__kjmIdent = out;
   return out;
@@ -1276,6 +1271,16 @@ const CHANGELOG = [
   {
     group: '客户端（c++教程）',
     list: [
+      {
+        ver: 'V11.8.8',
+        date: '2026-12-28',
+        name: '内嵌交互可视化网页 / 特权改认设备凭证',
+        items: [
+          '教程页新增交互可视化网页区，按章节自动打开 Visualgo 对应专题（排序、链表、堆、二叉搜索树、图、最小生成树等），支持自定义网址内嵌与新窗口打开',
+          '作者特权识别改为绑定设备凭证 dev:<token>，换网络、换 IP 都不再丢镀金、全装扮与默认全通过',
+          '原作者账号的币、进度、装扮与好友码自动迁移到设备凭证',
+        ],
+      },
       {
         ver: 'V11.8.7',
         date: '2026-12-26',
@@ -2456,7 +2461,7 @@ ${navHtml('admin')}
 <div><label>VIP 7天 价格</label><input id="prVip7" type="number" min="0" placeholder="300"></div>
 <div><label>VIP 15天 价格</label><input id="prVip15" type="number" min="0" placeholder="500"></div>
 <div><label>VIP 30天 价格</label><input id="prVip30" type="number" min="0" placeholder="800"></div>
-<div style="grid-column:1/-1"><label>镀金 IP（每行一个，永久金色+全部装扮）</label><textarea id="prGoldIps" style="min-height:70px" placeholder="每行一个 IP"></textarea></div>
+<div style="grid-column:1/-1"><label>特权身份（每行一个：dev:设备凭证或 IP，永久金色+全部装扮+默认全通过）</label><textarea id="prGoldIps" style="min-height:70px" placeholder="每行一个，例如 dev:你的32位设备凭证"></textarea></div>
 </div>
 <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
 <button class="btn b" id="prSave">保存价格</button>
@@ -2473,9 +2478,9 @@ ${navHtml('admin')}
 </div>
 <div class="msg" id="ymsg"></div>
 <h3 style="margin-top:18px">修改管理员密码（仅作者）</h3>
-<div class="muted">只有作者可修改。若你当前网络不是作者 IP，请填写作者昵称（默认 40kjm）验证身份。</div>
+<div class="muted">只有作者可修改。特权身份以 dev:设备凭证为准，已绑定设备无需填写昵称。</div>
 <div class="grid" style="margin-top:10px">
-<div><label>作者昵称（非作者IP时填）</label><input id="apAuthor" placeholder="如 40kjm"></div>
+<div><label>作者昵称（备用）</label><input id="apAuthor" placeholder="可留空"></div>
 <div><label>当前管理员密码</label><input id="apOld" type="password" placeholder="当前密码"></div>
 <div><label>新密码</label><input id="apNew" type="password" placeholder="至少 4 位"></div>
 </div>
@@ -3882,7 +3887,7 @@ const server = http.createServer(async (req, res) => {
       const m = readDevices();
       m[dv] = target; writeDevices(m);
       // 绑定到作者身份时写入作者白名单，换网络后仍保留镀金与全部装扮
-      if (j.author === true || social.isGoldIp(target) || target === 'acct:40kjm') {
+      if (j.author === true || social.isGold(target) || social.isAuthorIdent(target)) {
         social.adminAddAuthorIdent(target);
       }
       req.__kjmIdent = target;
@@ -4428,7 +4433,7 @@ const server = http.createServer(async (req, res) => {
 
       // 学习赚币：只给本次真正新增的章/题，重复上传不重复发
       let coinGain = 0;
-      if (!social.isGoldIp(incoming.ip)) {
+      if (!social.isGold(incoming.ip, name)) {
         try {
           const oldRead = new Set(old ? old.read : []);
           const oldDone = new Set(old ? old.done : []);
@@ -4458,8 +4463,8 @@ const server = http.createServer(async (req, res) => {
       const ip = clientIp(req);
       const name = social.ipName(ip, cleanName(url.searchParams.get('name')));
       const rec = readRecord(social.uidOfIp(ip));
-      // 作者（专属镀金 IP）自动解锁全部章节，进度视为 100%
-      const isAuthor = social.isGoldIp(ip);
+      // 作者（专属镀金身份）自动解锁全部章节，进度视为 100%
+      const isAuthor = social.isGold(ip, name);
       if (!rec && !isAuthor) return sendJson(res, 404, { ok: false, error: '没有这个人的记录' });
       const allW = CONTENT.chapters.map((c) => c.w);
       const allP = allProblemsCached().map((p) => p.w + '|' + p.id);

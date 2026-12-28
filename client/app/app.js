@@ -13,7 +13,7 @@
   var chatName = '', chatLastId = 0, chatTimer = null, chatES = null, unread = 0;
   var me = null;                    // 我的资料（币/好友码/装扮）
   var profileNamed = false;         // 云端是否已确认昵称（以服务端为准，重装不丢）
-  var APP_VER = 'V11.8.7';          // 客户端本地版本，用于自动更新比对
+  var APP_VER = 'V11.8.8';          // 客户端本地版本，用于自动更新比对
   var deviceId = '';                // 本机持久设备凭证（服务端身份隔离，同网不串号）
   function devParam() { return deviceId ? '&device=' + enc(deviceId) : ''; }
   var catalog = [], myFriends = [], pmWith = null, pmLastId = 0, pmTimer = null;

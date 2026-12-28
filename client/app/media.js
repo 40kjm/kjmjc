@@ -1,4 +1,4 @@
-/* kjm 教程页媒体区：B 站视频播放器 + 算法动画演示（纯前端，无外部依赖） */
+/* kjm 教程页媒体区：B 站视频播放器 + 算法动画演示 + 内嵌交互网页（Visualgo 等） */
 (function () {
   'use strict';
 
@@ -19,6 +19,29 @@
     39: ['seg'], 40: ['seg'], 41: ['seg'], 42: ['knap01'], 43: ['knap01'],
     44: ['knap01'], 45: ['lis'], 46: ['knap01']
   };
+  // 每章推荐的内嵌交互可视化网页（Visualgo 中文版，允许 iframe 嵌入）
+  var VG = 'https://visualgo.net/zh/';
+  var CHAPTER_WEB = {
+    10: VG + 'list', 11: VG + 'list', 15: VG + 'sorting', 16: VG + 'list',
+    17: VG + 'bst', 18: VG + 'heap', 19: VG + 'sorting', 22: VG + 'sorting',
+    23: VG + 'sorting', 30: VG + 'bst', 31: VG + 'graphds', 32: VG + 'graphds',
+    33: VG + 'graphds', 34: VG + 'graphds', 35: VG + 'graphds', 36: VG + 'mst',
+    37: VG + 'graphds', 39: VG + 'bst', 41: VG + 'bst'
+  };
+  var WEB_PRESETS = [
+    { name: '排序 sorting', url: VG + 'sorting' },
+    { name: '链表 list', url: VG + 'list' },
+    { name: '二叉搜索树 bst', url: VG + 'bst' },
+    { name: '堆 heap', url: VG + 'heap' },
+    { name: '图 graphds', url: VG + 'graphds' },
+    { name: '最小生成树 mst', url: VG + 'mst' },
+    { name: 'Visualgo 中文', url: 'https://visualgo.net/zh' },
+    { name: 'Visualgo EN', url: 'https://visualgo.net/en' }
+  ];
+  function safeWebUrl(s) {
+    var v = String(s || '').trim();
+    return /^https?:\/\/[^\s"'<>]+$/i.test(v) ? v : '';
+  }
 
   /* ---------------- Canvas 绘图小工具 ---------------- */
   var C = {
@@ -445,8 +468,11 @@
       playerSrc = 'https://player.bilibili.com/player.html?aid=' + encodeURIComponent(bv.slice(2)) + '&page=1&high_quality=1&danmaku=0&autoplay=0';
     }
     var searchUrl = 'https://search.bilibili.com/all?keyword=' + encodeURIComponent(kw + ' C++ 讲解');
-    var html = '<div class="media-head"><span class="media-title">视频讲解 & 动画演示</span>' +
-      '<span class="media-sub">B 站视频可换源；动画可播放 / 单步 / 调速，完全本地运行</span></div>' +
+    var webDef = CHAPTER_WEB[w] || 'https://visualgo.net/zh';
+    var webUrl = webDef;
+    try { webUrl = safeWebUrl(localStorage.getItem('kjmWeb_' + w)) || webDef; } catch (e) {}
+    var html = '<div class="media-head"><span class="media-title">视频讲解 · 动画演示 · 交互网页</span>' +
+      '<span class="media-sub">B 站视频可换源；动画可播放 / 单步 / 调速；网页可内嵌 Visualgo 等可视化站点</span></div>' +
       '<div class="media-grid">' +
       '<div class="media-col"><div class="media-box">' +
       '<div class="media-head" style="margin-bottom:6px"><span class="media-title" style="font-size:13px">▶ 视频（B 站）</span>' +
@@ -478,7 +504,19 @@
       '<select id="animSpeed" class="media-btn" style="padding:4px 6px">' +
       '<option value="1200">慢</option><option value="700" selected>中</option><option value="300">快</option></select>' +
       '</div><div class="anim-desc" id="animDesc"></div>' +
-      '</div></div></div>';
+      '</div></div></div>' +
+      '<div class="media-box web-box">' +
+      '<div class="media-head" style="margin-bottom:6px"><span class="media-title" style="font-size:13px">交互可视化网页（Visualgo）</span>' +
+      '<span class="media-sub">点选专题或粘贴网址内嵌，直接操作动画理解算法；若站点禁止嵌入请用「新窗口打开」</span></div>' +
+      '<div class="web-tabs">' + WEB_PRESETS.map(function (p) {
+        return '<button class="media-btn' + (p.url === webUrl ? ' on' : '') + '" data-web="' + esc(p.url) + '">' + esc(p.name) + '</button>';
+      }).join('') + '</div>' +
+      '<div class="web-wrap"><iframe id="webFrame" src="' + esc(webUrl) + '" frameborder="0" allow="fullscreen" allowfullscreen="true" referrerpolicy="no-referrer"></iframe></div>' +
+      '<div class="web-bar">' +
+      '<input id="webInput" placeholder="粘贴任意 http/https 网址，例如 https://visualgo.net/en/sorting" value="' + esc(webUrl) + '">' +
+      '<button class="media-btn primary" id="btnWebApply">打开</button>' +
+      '<a class="media-btn" id="webOpen" href="' + esc(webUrl) + '" target="_blank" rel="noopener">新窗口打开</a>' +
+      '</div></div>';
     root.innerHTML = html;
 
     var tabs = root.querySelectorAll('[data-anim]');
@@ -516,6 +554,26 @@
     };
     root.querySelector('#animSpeed').onchange = function () {
       if (playing) startTimer(Number(this.value) || 700);
+    };
+    function applyWeb(url) {
+      var u = safeWebUrl(url);
+      if (!u) { root.querySelector('#webInput').value = ''; return; }
+      root.querySelector('#webFrame').src = u;
+      root.querySelector('#webOpen').href = u;
+      root.querySelector('#webInput').value = u;
+      var wbs = root.querySelectorAll('[data-web]');
+      for (var wi = 0; wi < wbs.length; wi++) {
+        if (wbs[wi].getAttribute('data-web') === u) wbs[wi].classList.add('on');
+        else wbs[wi].classList.remove('on');
+      }
+      try { localStorage.setItem('kjmWeb_' + w, u); } catch (e) {}
+    }
+    var wbs = root.querySelectorAll('[data-web]');
+    for (var wi = 0; wi < wbs.length; wi++) {
+      wbs[wi].onclick = function () { applyWeb(this.getAttribute('data-web')); };
+    }
+    root.querySelector('#btnWebApply').onclick = function () {
+      applyWeb(root.querySelector('#webInput').value);
     };
     loadAnim(anims[0], root);
   }

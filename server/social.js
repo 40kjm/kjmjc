@@ -765,8 +765,8 @@ function equip(name, itemId, ip) {
   return { ok: true, equipped: r.equipped, equippedLook: equippedLookOf(r.equipped) };
 }
 
-/* ---------- 特权 IP：名字镀金 + 自动拥有全部装扮 ---------- */
-const DEFAULT_GOLD_IPS = ['120.0.52.245', '127.0.0.1', '::1'];
+/* ---------- 特权身份：名字镀金 + 自动拥有全部装扮（认 IP 或 dev:设备凭证） ---------- */
+const DEFAULT_GOLD_IPS = [];
 function readGoldIps() { return readVipFile().goldIps; }
 function adminSetGoldIps(list) {
   const o = readVipFile();
@@ -778,8 +778,8 @@ function isGoldIp(ip) {
   const list = readGoldIps().map((x) => String(x).trim());
   return list.indexOf(String(ip || '')) >= 0;
 }
-// 作者名白名单：换 IP / 换网络后仍保留作者身份（镀金 + 全部装扮），管理员可在 vip.json 的 authorNames 配置
-const DEFAULT_AUTHOR_NAMES = ['40kjm'];
+// 作者名白名单：默认关闭，特权统一由 vip.json 的 goldIps / authorIdents（如 dev:<token>）认定
+const DEFAULT_AUTHOR_NAMES = [];
 function readAuthorNames() {
   try {
     const o = JSON.parse(fs.readFileSync(VIP_FILE, 'utf8'));
@@ -860,8 +860,10 @@ function readVipFile() {
   try {
     const o = JSON.parse(fs.readFileSync(VIP_FILE, 'utf8'));
     return { goldIps: Array.isArray(o.goldIps) ? o.goldIps : DEFAULT_GOLD_IPS.slice(),
-             vipUsers: (o.vipUsers && typeof o.vipUsers === 'object') ? o.vipUsers : {} };
-  } catch (e) { return { goldIps: DEFAULT_GOLD_IPS.slice(), vipUsers: {} }; }
+             vipUsers: (o.vipUsers && typeof o.vipUsers === 'object') ? o.vipUsers : {},
+             authorIdents: Array.isArray(o.authorIdents) ? o.authorIdents : [],
+             authorNames: Array.isArray(o.authorNames) ? o.authorNames : DEFAULT_AUTHOR_NAMES.slice() };
+  } catch (e) { return { goldIps: DEFAULT_GOLD_IPS.slice(), vipUsers: {}, authorIdents: [], authorNames: DEFAULT_AUTHOR_NAMES.slice() }; }
 }
 function writeVipFile(o) {
   const tmp = VIP_FILE + ".tmp";

@@ -234,6 +234,18 @@ button.icon-only .ic { margin: 0; font-size: 15px; }
   font:12px/1.7 "Microsoft YaHei","Segoe UI",sans-serif; color:#cbd7ea; min-height:54px;
 }
 .anim-tabs { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; }
+.web-box { margin-top:14px; }
+.web-tabs { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; }
+.web-wrap {
+  width:100%; height:440px; background:#fff; border:1px solid var(--line-soft);
+  border-radius:8px; overflow:hidden;
+}
+.web-wrap iframe { width:100%; height:100%; border:0; display:block; }
+.web-bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px; }
+.web-bar input {
+  flex:1 1 240px; min-width:160px; padding:5px 8px; border-radius:6px;
+  border:1px solid var(--line-soft); background:#162032; color:#d9e0ed; font-size:12px;
+}
 #editorWrap { display: flex; flex-direction: column; flex: 1; min-height: 0; margin: 12px; gap: 10px; }
 .prob-info {
   padding: 12px 16px; background: var(--panel); border: 1px solid var(--line-soft);
