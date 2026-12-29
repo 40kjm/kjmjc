@@ -124,7 +124,7 @@ const FAVICON_FILE = path.join(__dirname, 'public', 'favicon.jpg');
 const CLIENT_FILE = path.join(__dirname, 'public', 'kjm.exe');
 const DESKTOP_FILE = path.join(__dirname, 'public', 'kjm-ide.zip');
 const SETUP_FILE = path.join(__dirname, 'public', 'kjm-setup.exe');
-const DESKTOP_VER = process.env.DESKTOP_VER || 'V12.0.0';
+const DESKTOP_VER = process.env.DESKTOP_VER || 'V12.1.0';
 const CLIENT_VER = process.env.CLIENT_VER || 'V8.4.1';
 let FAVICON_BUF = null;
 try {
@@ -1319,6 +1319,15 @@ const CHANGELOG = [
   {
     group: '客户端（c++教程）',
     list: [
+      {
+        ver: 'V12.1.0',
+        date: '2026-12-29',
+        name: '教程全量补强 / 入门与考纲章节深度对齐',
+        items: [
+          '入门 00~26 章与 GESP/CSP 专项 47~56 章共 37 章整体重写，统一到「为什么这么想 → 完整可编译代码 → 复杂度/执行分析 → 易错清单 → 配套练习」结构',
+          '教程总量从约 9.8 万字扩到约 16.2 万字，入门与提高阶段详细度拉齐，新增大量可编译示例、边界推导与洛谷配套练习，保留原有指令与交互提示',
+        ],
+      },
       {
         ver: 'V12.0.0',
         date: '2026-12-28',
