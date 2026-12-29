@@ -468,9 +468,58 @@
     }, speed || 700);
   }
 
+  /* ---- iframe 懒加载：B 站播放器与 Visualgo 都是重型外部页面，
+         启动时绝不内联加载，只有用户主动点击或开启自动加载且停留在教程页时才创建 iframe。
+         切离教程页立刻卸载，释放外部页面的 JS/内存，避免越用越卡。 ---- */
+  var lazyRoot = null;
+  function autoMediaOn() {
+    try { return localStorage.getItem('kjmMediaAuto') === '1'; } catch (e) { return false; }
+  }
+  function lazyCover(kind, label) {
+    return '<div class="media-lazy" data-lazy-cover="' + kind + '">' +
+      '<button class="media-btn primary" data-load="' + kind + '">' + label + '</button>' +
+      '<span class="media-sub">外部网页较重，按需加载以免拖慢启动；可在下方「自动加载」开启</span>' +
+      '</div>';
+  }
+  function loadLazy(root, kind) {
+    if (!root) return;
+    var box = root.querySelector('[data-lazy="' + kind + '"]');
+    if (!box) return;
+    var f = box.querySelector('iframe');
+    if (!f) return;
+    var src = f.getAttribute('data-src');
+    if (src && f.getAttribute('src') !== src) f.setAttribute('src', src);
+    box.classList.add('loaded');
+    var cv = box.querySelector('[data-lazy-cover]');
+    if (cv) cv.classList.add('hidden');
+  }
+  function unloadLazy(root) {
+    if (!root) return;
+    var fs = root.querySelectorAll('[data-lazy] iframe');
+    for (var i = 0; i < fs.length; i++) {
+      if (fs[i].getAttribute('src') && fs[i].getAttribute('src') !== 'about:blank') {
+        fs[i].setAttribute('src', 'about:blank');
+      }
+      var box = fs[i].parentNode;
+      box.classList.remove('loaded');
+      var cv = box.querySelector('[data-lazy-cover]');
+      if (cv) cv.classList.remove('hidden');
+    }
+  }
+  function activate() {
+    if (!lazyRoot || !autoMediaOn()) return;
+    loadLazy(lazyRoot, 'vid');
+    loadLazy(lazyRoot, 'web');
+  }
+  function pause() {
+    stopAnim();
+    unloadLazy(lazyRoot);
+  }
+
   function render(w, chapter, root) {
     stopAnim();
     if (!root) return;
+    lazyRoot = root;
     var video = chapter && chapter.video ? chapter.video : {};
     var bv = video.bv || '';
     try { bv = localStorage.getItem('kjmBv_' + w) || bv; } catch (e) {}
@@ -494,7 +543,8 @@
       '<div class="media-head" style="margin-bottom:6px"><span class="media-title" style="font-size:13px">▶ 视频（B 站）</span>' +
       '<span class="media-sub">' + esc(title) + '</span></div>' +
       (playerSrc
-        ? '<div class="vid-wrap"><iframe src="' + esc(playerSrc) + '" scrolling="no" frameborder="0" allowfullscreen="true"></iframe></div>'
+        ? '<div class="vid-wrap" data-lazy="vid">' + lazyCover('vid', '▶ 点击加载本章视频') +
+          '<iframe data-src="' + esc(playerSrc) + '" scrolling="no" frameborder="0" allowfullscreen="true"></iframe></div>'
         : '<div class="vid-wrap" style="display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;padding:16px;text-align:center">' +
           '<div style="color:#8296b4;font-size:13px">本章暂未预置视频，点下方按钮直达 B 站搜索，或粘贴 BV 号内嵌播放</div>' +
           '<a class="media-btn primary" href="' + esc(searchUrl) + '" target="_blank" rel="noopener">去 B 站搜「' + esc(kw) + '」</a></div>') +
@@ -527,11 +577,13 @@
       '<div class="web-tabs">' + WEB_PRESETS.map(function (p) {
         return '<button class="media-btn' + (p.url === webUrl ? ' on' : '') + '" data-web="' + esc(p.url) + '">' + esc(p.name) + '</button>';
       }).join('') + '</div>' +
-      '<div class="web-wrap"><iframe id="webFrame" src="' + esc(webUrl) + '" frameborder="0" allow="fullscreen" allowfullscreen="true" referrerpolicy="no-referrer"></iframe></div>' +
+      '<div class="web-wrap" data-lazy="web">' + lazyCover('web', '🌐 点击加载交互可视化网页') +
+      '<iframe id="webFrame" data-src="' + esc(webUrl) + '" frameborder="0" allow="fullscreen" allowfullscreen="true" referrerpolicy="no-referrer"></iframe></div>' +
       '<div class="web-bar">' +
       '<input id="webInput" placeholder="粘贴任意 http/https 网址，例如 https://visualgo.net/en/sorting" value="' + esc(webUrl) + '">' +
       '<button class="media-btn primary" id="btnWebApply">打开</button>' +
       '<a class="media-btn" id="webOpen" href="' + esc(webUrl) + '" target="_blank" rel="noopener">新窗口打开</a>' +
+      '<button class="media-btn" id="btnMediaAuto">' + (autoMediaOn() ? '自动加载：开' : '自动加载：关') + '</button>' +
       '</div></div>';
     root.innerHTML = html;
 
@@ -549,6 +601,7 @@
       if (!m) { root.querySelector('#bvInput').value = ''; return; }
       try { localStorage.setItem('kjmBv_' + w, m[0]); } catch (e) {}
       render(w, chapter, root);
+      loadLazy(root, 'vid');
     };
     root.querySelector('#animPlay').onclick = function () {
       if (playing) {
@@ -574,7 +627,9 @@
     function applyWeb(url) {
       var u = safeWebUrl(url);
       if (!u) { root.querySelector('#webInput').value = ''; return; }
-      root.querySelector('#webFrame').src = u;
+      var wf = root.querySelector('#webFrame');
+      wf.setAttribute('data-src', u);
+      loadLazy(root, 'web');
       root.querySelector('#webOpen').href = u;
       root.querySelector('#webInput').value = u;
       var wbs = root.querySelectorAll('[data-web]');
@@ -591,8 +646,20 @@
     root.querySelector('#btnWebApply').onclick = function () {
       applyWeb(root.querySelector('#webInput').value);
     };
+    var ab = root.querySelector('#btnMediaAuto');
+    if (ab) ab.onclick = function () {
+      var on = !autoMediaOn();
+      try { localStorage.setItem('kjmMediaAuto', on ? '1' : '0'); } catch (e) {}
+      ab.textContent = on ? '自动加载：开' : '自动加载：关';
+      if (on) { loadLazy(root, 'vid'); loadLazy(root, 'web'); }
+    };
+    var loads = root.querySelectorAll('[data-load]');
+    for (var li = 0; li < loads.length; li++) {
+      loads[li].onclick = function () { loadLazy(root, this.getAttribute('data-load')); };
+    }
     loadAnim(anims[0], root);
+    activate();
   }
 
-  window.KjmMedia = { render: render, stop: stopAnim };
+  window.KjmMedia = { render: render, stop: stopAnim, pause: pause, activate: activate };
 })();

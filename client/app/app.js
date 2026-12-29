@@ -13,7 +13,7 @@
   var chatName = '', chatLastId = 0, chatTimer = null, chatES = null, unread = 0;
   var me = null;                    // 我的资料（币/好友码/装扮）
   var profileNamed = false;         // 云端是否已确认昵称（以服务端为准，重装不丢）
-  var APP_VER = 'V12.1.0';          // 客户端本地版本，用于自动更新比对
+  var APP_VER = 'V12.1.1';          // 客户端本地版本，用于自动更新比对
   var deviceId = '';                // 本机持久设备凭证（服务端身份隔离，同网不串号）
   function devParam() { return deviceId ? '&device=' + enc(deviceId) : ''; }
   var catalog = [], myFriends = [], pmWith = null, pmLastId = 0, pmTimer = null;
@@ -689,12 +689,15 @@
       var n = names[i];
       if (n && n !== chatName && !(n in avatarMap) && list.indexOf(n) < 0) list.push(n);
     }
-    if (!list.length) { if (cb) cb(); return; }
+    if (!list.length) { if (cb) cb(0); return 0; }
     apiGet('/api/avatars?names=' + enc(list.join(',')), function (d) {
+      var added = 0;
       if (d && d.ok && d.avatars) {
-        for (var k in d.avatars) if (Object.prototype.hasOwnProperty.call(d.avatars, k)) avatarMap[k] = d.avatars[k];
+        for (var k in d.avatars) if (Object.prototype.hasOwnProperty.call(d.avatars, k) && !(k in avatarMap)) {
+          avatarMap[k] = d.avatars[k]; added++;
+        }
       }
-      if (cb) cb();
+      if (cb) cb(added);
     });
   }
   // 给头像容器设置图片或首字母；fallbackBg 是没图片时的渐变背景
@@ -1402,11 +1405,13 @@
   }
 
   function applyChatData(d) {
-    if (!d || !d.ok || !d.msgs) return false;
+    if (!d || !d.ok || !d.msgs || !d.msgs.length) return false;
     if (!window.__chatMsgs) window.__chatMsgs = [];
+    var gotNew = false;
     for (var i = 0; i < d.msgs.length; i++) {
       var m = d.msgs[i];
       if (m.id <= chatLastId) continue;
+      gotNew = true;
       window.__chatMsgs.push(m);
       // 在群聊里时只累计未读，不把公共消息画进当前群窗口
       if (!curGroup) appendMsg(m);
@@ -1419,14 +1424,18 @@
           $('chatDot').classList.remove('hidden');
         }
       }
-      // 批量拉头像URL，拿到后重绘聊天让头像显示出来
-      var need = [];
-      for (var j = 0; j < d.msgs.length; j++) {
-        var nn = d.msgs[j].name;
-        if (nn && nn !== chatName && need.indexOf(nn) < 0) need.push(nn);
+      // 只有真正出现新消息、且拿到新头像时才重绘；空轮询零 DOM 操作
+      if (gotNew) {
+        var need = [];
+        for (var j = 0; j < d.msgs.length; j++) {
+          var nn = d.msgs[j].name;
+          if (nn && nn !== chatName && need.indexOf(nn) < 0) need.push(nn);
+        }
+        if (need.length) {
+          loadAvatars(need, function (added) { if (added > 0 && !curGroup) rerenderChat(); });
+        }
       }
-      loadAvatars(need, function () { if (!curGroup) rerenderChat(); });
-      return true;
+      return gotNew;
     }
 
   function chatPoll() {
@@ -1859,7 +1868,8 @@
   };
   function switchPage(which) {
     if (!pageMap[which]) return;
-    if (which !== 'tutorial' && window.KjmMedia) window.KjmMedia.stop();
+    if (which !== 'tutorial' && window.KjmMedia) window.KjmMedia.pause();
+    if (which === 'tutorial' && window.KjmMedia) window.KjmMedia.activate();
     if (pageRestored) { try { localStorage.setItem('kjmCurPage', which); } catch (e) {} }
     for (var p in pageMap) {
       var el = $(pageMap[p]);
@@ -1961,8 +1971,9 @@
   // 重新渲染已加载的群聊消息（换气泡颜色后调用）
   function rerenderChat() {
     if (!curGroup && window.__chatMsgs && window.__chatMsgs.length) {
+      var all = window.__chatMsgs, from = Math.max(0, all.length - 300);
       $('chatList').innerHTML = '';
-      for (var i = 0; i < window.__chatMsgs.length; i++) appendMsg(window.__chatMsgs[i]);
+      for (var i = from; i < all.length; i++) appendMsg(all[i]);
     }
   }
 
@@ -2606,11 +2617,13 @@
   }
 
   loadLocalBank(function () {
-  // 预加载真题库与逐题考点（不影响教程启动，加载完即给全部题目提供解题指导）
-  fetch('exams.json').then(function (r) { return r.json(); }).then(function (d) {
-    window.KjmExamBank.data = d;
-    if (window.KjmGuide) window.KjmGuide.chapters = chapters;
-  }).catch(function () {});
+  // 真题库延后加载，避免与教程正文争抢首屏带宽和主线程解析
+  setTimeout(function () {
+    fetch('exams.json').then(function (r) { return r.json(); }).then(function (d) {
+      window.KjmExamBank.data = d;
+      if (window.KjmGuide) window.KjmGuide.chapters = chapters;
+    }).catch(function () {});
+  }, 1200);
 
   fetch('tutorial.json').then(function (r) { return r.json(); }).then(function (d) {
     state.chapters = d.chapters || [];
@@ -2650,10 +2663,9 @@
             if (lp && lp.w > 0 && lp.i >= 0) openProblem(lp.w, lp.i);
           } catch (e) {}
         }
-        // 拉个人资料（签到 + 装扮）
-        refreshMe(function () { loadShop(); });
-        // 自动检查官网更新
-        checkUpdate();
+        // 拉个人资料（签到 + 装扮），商城与更新检查延后到首屏稳定后
+        refreshMe(function () { setTimeout(function () { loadShop(); }, 800); });
+        setTimeout(checkUpdate, 3000);
       });
     });
   }).catch(function (e) {
@@ -2754,14 +2766,13 @@
   loadSettings();
   call('getDevice', {}, function (r) { deviceId = (r && r.device) || ''; });
   initSplitters();
-  // 首屏先渲染，聊天轮询延后，避免网络请求拖慢界面出现
-  setTimeout(function () { chatPoll(); startChatStream(); }, 600);
-  // fast pull: group messages when in a group, else public chat (1.2s, near realtime)
+  // 首屏先渲染，聊天轮询延后；长连接负责实时推送，轮询只做兜底
+  setTimeout(function () { chatPoll(); startChatStream(); }, 1500);
   var tickN = 0;
   function tickPull() {
     if (curGroup) pollGroup(); else chatPoll();
-    // refresh profile every ~3.6s so coin edits / checkin / transfers show live
-    if (++tickN % 3 === 0 && state.online) refreshMe();
+    // 资料每 15s 刷新一次足够，避免高频同步请求堆在 UI 线程
+    if (++tickN % 6 === 0 && state.online) refreshMe();
   }
-  chatTimer = setInterval(tickPull, 1200);
+  chatTimer = setInterval(tickPull, 2500);
 })();

@@ -124,7 +124,7 @@ const FAVICON_FILE = path.join(__dirname, 'public', 'favicon.jpg');
 const CLIENT_FILE = path.join(__dirname, 'public', 'kjm.exe');
 const DESKTOP_FILE = path.join(__dirname, 'public', 'kjm-ide.zip');
 const SETUP_FILE = path.join(__dirname, 'public', 'kjm-setup.exe');
-const DESKTOP_VER = process.env.DESKTOP_VER || 'V12.1.0';
+const DESKTOP_VER = process.env.DESKTOP_VER || 'V12.1.1';
 const CLIENT_VER = process.env.CLIENT_VER || 'V8.4.1';
 let FAVICON_BUF = null;
 try {
@@ -1319,6 +1319,16 @@ const CHANGELOG = [
   {
     group: '客户端（c++教程）',
     list: [
+      {
+        ver: 'V12.1.1',
+        date: '2026-12-29',
+        name: '启动与运行流畅度优化 / 视频与可视化网页按需加载',
+        items: [
+          'B 站视频与内嵌可视化网页改为按需加载，启动和切页不再自动打开外部页面；离开教程页自动暂停释放，需要时可在媒体区开启自动加载',
+          '聊天刷新与资料同步降频，消息列表只在真正有新消息时更新，长时间挂着不再越来越卡',
+          '网络请求增加超时并改为后台处理，弱网或服务器波动时界面不再卡住等待',
+        ],
+      },
       {
         ver: 'V12.1.0',
         date: '2026-12-29',

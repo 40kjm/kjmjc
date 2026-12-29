@@ -824,3 +824,13 @@ input.vip-blue-input { color: #79c0ff !important; font-weight: 600; border-color
 }
 .guide-pay-btn:hover { background:#63421f; }
 .guide-foot-inline { color:#ffd2a8; font-size:12px; }
+
+/* 媒体区懒加载：外部 iframe 未激活时不渲染，避免启动即加载 B 站 / Visualgo */
+.web-wrap { position: relative; }
+[data-lazy] iframe { visibility: hidden; }
+[data-lazy.loaded] iframe { visibility: visible; }
+.media-lazy {
+  position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 10px; padding: 16px;
+  text-align: center; background: #0d1420; border-radius: 8px;
+}

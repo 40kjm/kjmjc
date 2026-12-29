@@ -32,6 +32,17 @@ static bool g_online = true;
 static string g_compiler = "D:/Program Files (x86)/Dev-Cpp/MinGW64/bin/g++.exe";
 static string g_pendingPid, g_pendingCode;   // queued compile pid/code for online IDE
 static bool g_loggingIn = false;               // guard against duplicate login
+static const UINT WM_KJM_NET_REPLY = WM_APP + 17;
+static volatile LONG g_netBusy = 0;            // 在途网络任务限流，防止弱网线程堆积
+struct KjmAsyncReply {
+    int id; string obj;
+    KjmAsyncReply(int i, const string &o) : id(i), obj(o) {}
+};
+struct KjmNetJob {
+    int id; string mode, url, body;
+    KjmNetJob(int i, const string &m, const string &u, const string &b)
+        : id(i), mode(m), url(u), body(b) {}
+};
 static string g_name = "同学";
 static string g_device;                       // 本机持久设备凭证，替代 IP 作为账号身份，彻底避免同网串号
 static set<string> g_readDone, g_doneProbs;  // read-done set from data.kjm / finished problems
@@ -369,6 +380,15 @@ static void initDevice() {
 }
 
 /* ---------------- HTTP ---------------- */
+// WinINet 默认无超时：弱网下 UI 线程会被同步调用卡死几十秒。统一设短超时。
+static void setNetTimeouts(HINTERNET h) {
+    DWORD t = 4000;
+    InternetSetOptionA(h, INTERNET_OPTION_CONNECT_TIMEOUT, &t, sizeof(t));
+    t = 5000;
+    InternetSetOptionA(h, INTERNET_OPTION_SEND_TIMEOUT, &t, sizeof(t));
+    t = 10000;
+    InternetSetOptionA(h, INTERNET_OPTION_RECEIVE_TIMEOUT, &t, sizeof(t));
+}
 static string httpGet(const string &url) {
     string host, path;
     bool secure = false;
@@ -390,12 +410,14 @@ static string httpGet(const string &url) {
         path = "/";
     }
     HINTERNET h1 = InternetOpenA("kjm-ide", INTERNET_OPEN_TYPE_PRECONFIG, NULL, NULL, 0);
+    setNetTimeouts(h1);
     if (!h1) return "";
     HINTERNET h2 = InternetConnectA(h1, host.c_str(), (INTERNET_PORT)port, NULL, NULL,
                                     INTERNET_SERVICE_HTTP, 0, 0);
     if (!h2) { InternetCloseHandle(h1); return ""; }
     DWORD flags = secure ? INTERNET_FLAG_SECURE : 0;
     HINTERNET h3 = HttpOpenRequestA(h2, "GET", path.c_str(), NULL, NULL, NULL, flags, 0);
+    setNetTimeouts(h3);
     if (!h3) { InternetCloseHandle(h2); InternetCloseHandle(h1); return ""; }
     string hdr = "X-KJM-Device: " + g_device + "\r\n";
     BOOL ok = HttpSendRequestA(h3, hdr.c_str(), (DWORD)hdr.size(), NULL, 0);
@@ -432,12 +454,14 @@ static long long downloadFile(const string &url, const wstring &dest) {
         } else port = secure ? 443 : 80;
     } else { host = url; path = "/"; }
     HINTERNET h1 = InternetOpenA("kjm-ide", INTERNET_OPEN_TYPE_PRECONFIG, NULL, NULL, 0);
+    setNetTimeouts(h1);
     if (!h1) return -1;
     HINTERNET h2 = InternetConnectA(h1, host.c_str(), (INTERNET_PORT)port, NULL, NULL,
                                     INTERNET_SERVICE_HTTP, 0, 0);
     if (!h2) { InternetCloseHandle(h1); return -1; }
     DWORD flags = secure ? INTERNET_FLAG_SECURE : 0;
     HINTERNET h3 = HttpOpenRequestA(h2, "GET", path.c_str(), NULL, NULL, NULL, flags, 0);
+    setNetTimeouts(h3);
     if (!h3) { InternetCloseHandle(h2); InternetCloseHandle(h1); return -1; }
     BOOL ok = HttpSendRequestA(h3, NULL, 0, NULL, 0);
     if (!ok) { InternetCloseHandle(h3); InternetCloseHandle(h2); InternetCloseHandle(h1); return -1; }
@@ -477,12 +501,14 @@ static string httpPost(const string &url, const string &body) {
         host = url; path = "/";
     }
     HINTERNET h1 = InternetOpenA("kjm-ide", INTERNET_OPEN_TYPE_PRECONFIG, NULL, NULL, 0);
+    setNetTimeouts(h1);
     if (!h1) return "";
     HINTERNET h2 = InternetConnectA(h1, host.c_str(), (INTERNET_PORT)port, NULL, NULL,
                                     INTERNET_SERVICE_HTTP, 0, 0);
     if (!h2) { InternetCloseHandle(h1); return ""; }
     DWORD flags = secure ? INTERNET_FLAG_SECURE : 0;
     HINTERNET h3 = HttpOpenRequestA(h2, "POST", path.c_str(), NULL, NULL, NULL, flags, 0);
+    setNetTimeouts(h3);
     if (!h3) { InternetCloseHandle(h2); InternetCloseHandle(h1); return ""; }
     string hdr = "Content-Type: application/json\r\nX-KJM-Device: " + g_device + "\r\n";
     BOOL ok = HttpSendRequestA(h3, hdr.c_str(), (DWORD)hdr.size(),
@@ -760,6 +786,72 @@ struct MsgRecv : public ICoreWebView2WebMessageReceivedEventHandler {
 /* ---------------- command handlers ---------------- */
 static string workPath(const string &name) { return narrowPath(g_appdir) + "work\\" + name; }
 
+// 聊天轮询回包解析（同步/异步共用）
+static string buildChatReply(int id, const string &r) {
+    size_t a = r.find("\"msgs\":");
+    string arr = "[]";
+    if (a != string::npos) {
+        size_t b = r.find('[', a);
+        if (b != string::npos) {
+            int depth = 0; bool str = false, esc = false; size_t e = b;
+            for (; e < r.size(); e++) {
+                char c = r[e];
+                if (esc) { esc = false; continue; }
+                if (c == '\\' && str) { esc = true; continue; }
+                if (c == '"') { str = !str; continue; }
+                if (!str && c == '[') depth++;
+                if (!str && c == ']') { depth--; if (depth == 0) { e++; break; } }
+            }
+            arr = r.substr(b, e - b);
+        }
+    }
+    int last = jnum(r, "last");
+    bool ok = r.find("\"ok\":true") != string::npos;
+    return objOk(id, ok, "\"msgs\":" + arr + ",\"last\":" + itos(last));
+}
+
+// 所有社交/聊天 HTTP 请求移到后台线程，结果经 WM_KJM_NET_RELAY 回 UI 线程执行脚本。
+// WebView2 的 ExecuteScript 必须在 UI 线程调用，不能直接在工作线程回包。
+static DWORD WINAPI kjmNetThread(LPVOID p) {
+    KjmNetJob *job = (KjmNetJob *)p;
+    string r, obj;
+    if (job->mode == "POST") {
+        r = httpPost(job->url, job->body);
+        obj = objOk(job->id, !r.empty(), "\"raw\":\"" + jesc(r) + "\"");
+    } else if (job->mode == "chatGet") {
+        obj = buildChatReply(job->id, httpGet(job->url));
+    } else if (job->mode == "chatSend") {
+        r = httpPost(job->url, job->body);
+        bool ok = r.find("\"ok\":true") != string::npos;
+        string err = ok ? "" : jstr(r, "error");
+        obj = objOk(job->id, ok, "\"error\":\"" + jesc(err) + "\"");
+    } else {
+        r = httpGet(job->url);
+        obj = objOk(job->id, !r.empty(), "\"raw\":\"" + jesc(r) + "\"");
+    }
+    KjmAsyncReply *rep = new KjmAsyncReply(job->id, obj);
+    if (!IsWindow(g_hwnd) || !PostMessageW(g_hwnd, WM_KJM_NET_REPLY, 0, (LPARAM)rep)) delete rep;
+    InterlockedDecrement(&g_netBusy);
+    delete job;
+    return 0;
+}
+
+static void spawnNet(int id, const string &mode, const string &url, const string &body = "") {
+    if (InterlockedIncrement(&g_netBusy) > 8) {
+        InterlockedDecrement(&g_netBusy);
+        replyMsg(id, objOk(id, false, "\"raw\":\"\""));
+        return;
+    }
+    HANDLE h = CreateThread(NULL, 0, kjmNetThread,
+                            new KjmNetJob(id, mode, url, body), 0, NULL);
+    if (!h) {
+        InterlockedDecrement(&g_netBusy);
+        replyMsg(id, objOk(id, false, "\"raw\":\"\""));
+        return;
+    }
+    CloseHandle(h);
+}
+
 static void handleMsg(const string &msg) {
     int id = jnum(msg, "id");
     string cmd = jstr(msg, "cmd");
@@ -924,15 +1016,13 @@ static void handleMsg(const string &msg) {
         string sep = path.find('?') != string::npos ? "&" : "?";
         // 时间戳破缓存：WinINet 会缓存裸 GET 的 /api/user，导致装备/改名后
         // 定时刷新拉到旧资料，主题"改完一小会又变回去"。每次请求都是新 URL。
-        string r = httpGet(g_host + path + sep + "sharecode=" + g_code + "&_t=" + itos((long long)GetTickCount()));
-        replyMsg(id, objOk(id, !r.empty(), "\"raw\":\"" + jesc(r) + "\""));
+        spawnNet(id, "GET", g_host + path + sep + "sharecode=" + g_code + "&_t=" + itos((long long)GetTickCount()));
         return;
     }
     if (cmd == "apiPost") {
         string path = jstr(msg, "path"), body = jstr(msg, "body");
         string sep = path.find('?') != string::npos ? "&" : "?";
-        string r = httpPost(g_host + path + sep + "sharecode=" + g_code, body);
-        replyMsg(id, objOk(id, !r.empty(), "\"raw\":\"" + jesc(r) + "\""));
+        spawnNet(id, "POST", g_host + path + sep + "sharecode=" + g_code, body);
         return;
     }
     if (cmd == "getProgress") {
@@ -952,37 +1042,13 @@ static void handleMsg(const string &msg) {
         // WinINet 会缓存相同 URL：since 没变化时管理员新消息会被旧缓存挡住，必须破缓存
         string url = g_host + "/api/chat?since=" + itos(since) + "&sharecode=" + g_code
                      + "&_t=" + itos((long long)GetTickCount());
-        string r = httpGet(url);
-// forward messages from eval callback to front end
-        size_t a = r.find("\"msgs\":");
-        string arr = "[]";
-        if (a != string::npos) {
-            size_t b = r.find('[', a);
-            if (b != string::npos) {
-                int depth = 0; bool str = false, esc = false; size_t e = b;
-                for (; e < r.size(); e++) {
-                    char c = r[e];
-                    if (esc) { esc = false; continue; }
-                    if (c == '\\' && str) { esc = true; continue; }
-                    if (c == '"') { str = !str; continue; }
-                    if (!str && c == '[') depth++;
-                    if (!str && c == ']') { depth--; if (depth == 0) { e++; break; } }
-                }
-                arr = r.substr(b, e - b);
-            }
-        }
-        int last = jnum(r, "last");
-        bool ok = r.find("\"ok\":true") != string::npos;
-        replyMsg(id, objOk(id, ok, "\"msgs\":" + arr + ",\"last\":" + itos(last)));
+        spawnNet(id, "chatGet", url);
         return;
     }
     if (cmd == "chatSend") {
         string name = jstr(msg, "name"), text = jstr(msg, "text");
         string body = "{\"name\":\"" + jesc(name) + "\",\"text\":\"" + jesc(text) + "\"}";
-        string r = httpPost(g_host + "/api/chat?sharecode=" + g_code, body);
-        bool ok = r.find("\"ok\":true") != string::npos;
-        string err = ok ? "" : jstr(r, "error");
-        replyMsg(id, objOk(id, ok, "\"error\":\"" + jesc(err) + "\""));
+        spawnNet(id, "chatSend", g_host + "/api/chat?sharecode=" + g_code, body);
         return;
     }
     if (cmd == "saveProgress") {
@@ -1199,6 +1265,12 @@ HRESULT STDMETHODCALLTYPE MsgRecv::Invoke(ICoreWebView2 *sender,
 
 /* ---------------- resources ---------------- */
 static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_KJM_NET_REPLY) {
+        KjmAsyncReply *a = (KjmAsyncReply *)l;
+        replyMsg(a->id, a->obj);
+        delete a;
+        return 0;
+    }
     if (m == WM_SIZE && g_ctl) {
         RECT rc; GetClientRect(h, &rc); g_ctl->put_Bounds(rc);
         return 0;
