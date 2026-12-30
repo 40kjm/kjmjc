@@ -124,7 +124,7 @@ const FAVICON_FILE = path.join(__dirname, 'public', 'favicon.jpg');
 const CLIENT_FILE = path.join(__dirname, 'public', 'kjm.exe');
 const DESKTOP_FILE = path.join(__dirname, 'public', 'kjm-ide.zip');
 const SETUP_FILE = path.join(__dirname, 'public', 'kjm-setup.exe');
-const DESKTOP_VER = process.env.DESKTOP_VER || 'V12.1.2';
+const DESKTOP_VER = process.env.DESKTOP_VER || 'V12.1.3';
 const CLIENT_VER = process.env.CLIENT_VER || 'V8.4.1';
 let FAVICON_BUF = null;
 try {
@@ -1319,6 +1319,14 @@ const CHANGELOG = [
   {
     group: '客户端（c++教程）',
     list: [
+      {
+        ver: 'V12.1.3',
+        date: '2026-12-30',
+        name: '真题页排版修复',
+        items: [
+          '修复真题页筛选栏与题目/引导分栏被横向并排、筛选栏跑到页面中部的问题，恢复为「顶部筛选栏 + 下方题目列表/解题引导」布局',
+        ],
+      },
       {
         ver: 'V12.1.2',
         date: '2026-12-29',

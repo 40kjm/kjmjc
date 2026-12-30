@@ -186,7 +186,7 @@ button.icon-only .ic { margin: 0; font-size: 15px; }
 .big-tab.drag-over { box-shadow: inset 3px 0 0 var(--accent); }
 .tab-hint { display: flex; align-items: center; color: var(--dim); font-size: 10.5px; padding-right: 6px; }
 #pages { flex: 1; min-height: 0; min-width: 0; display: flex; }
-.page { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.page { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .full-panel { flex: 1; min-width: 0; min-height: 0; display: flex; }
 #pageTutorial, #pageCode { display: flex; flex-direction: column; }
 .doc-scroll {
