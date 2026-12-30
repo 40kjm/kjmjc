@@ -124,7 +124,7 @@ const FAVICON_FILE = path.join(__dirname, 'public', 'favicon.jpg');
 const CLIENT_FILE = path.join(__dirname, 'public', 'kjm.exe');
 const DESKTOP_FILE = path.join(__dirname, 'public', 'kjm-ide.zip');
 const SETUP_FILE = path.join(__dirname, 'public', 'kjm-setup.exe');
-const DESKTOP_VER = process.env.DESKTOP_VER || 'V12.1.3';
+const DESKTOP_VER = process.env.DESKTOP_VER || 'V12.2.0';
 const CLIENT_VER = process.env.CLIENT_VER || 'V8.4.1';
 let FAVICON_BUF = null;
 try {
@@ -1319,6 +1319,15 @@ const CHANGELOG = [
   {
     group: '客户端（c++教程）',
     list: [
+      {
+        ver: 'V12.2.0',
+        date: '2026-12-30',
+        name: 'GESP 2026年12月新题收录 / 视频动画按需穿插正文',
+        items: [
+          '收录 CCF GESP 2026 年 12 月（第 16 次认证）C++ 一级至八级全部 16 道编程真题（B4621~B4628、P18508~P18515），按洛谷难度、标签与通过率入库，真题库由 335 题扩充到 351 题',
+          '教程正文的视频与动画改为按段落主题匹配插入，不再套固定「视频→动画→视频→动画」规则；练习、易错、总结、完整代码等段落不插入媒体，避免打断阅读和做题',
+        ],
+      },
       {
         ver: 'V12.1.3',
         date: '2026-12-30',

@@ -222,16 +222,60 @@
     var kw = video.kw || (chapter && chapter.name) || 'C++ 算法';
     var secs = splitSections(chapter ? chapter.text : '');
     var n = secs.length;
-    // 严格交替：视频① → 动画① → 视频② → 动画② →（动画③）
-    var ins = {};
-    if (n >= 4) {
-      ins[1] = 'v1';
-      ins[2] = 'a1';
-      ins[Math.max(3, Math.floor(n * 0.55))] = 'v2';
-      ins[Math.max(4, Math.floor(n * 0.75))] = 'a2';
-      if (anims.length > 2 && n >= 8) ins[n - 2] = 'a3';
-    } else {
-      ins[0] = 'v1'; ins[1] = 'a1'; ins[2] = 'v2';
+    // 按需穿插：按正文主题与视频/动画内容匹配位置，不套固定交替规则；
+    // 练习、易错、总结、完整代码等段落不插入，避免打断做题和阅读。
+    var ins = {}, used = {};
+    var BAD_SEC = /练习|习题|动手|易错|总结|小结|答案|完整代码|参考代码|源码|课后|做一做|配套|考纲|训练/;
+    var PROCESS_SEC = /过程|流程|步骤|推导|执行|图解|演示|模拟|变化|运行|内存|遍历|转移|状态|分析|手推|举例|示例|为什么|原理|思路|定义/;
+    function tokens(s) {
+      var out = {}, parts = String(s || '').toLowerCase().match(/[\u4e00-\u9fa5]{2,}|[a-z][a-z0-9_+#-]{1,}/g) || [];
+      for (var i = 0; i < parts.length; i++) {
+        var p = parts[i];
+        if (/^[\u4e00-\u9fa5]+$/.test(p)) {
+          for (var k = 0; k + 2 <= p.length; k++) out[p.slice(k, k + 2)] = 1;
+          if (p.length >= 3) out[p] = 1;
+        } else out[p] = 1;
+      }
+      return out;
+    }
+    function scoreSection(sec, terms, wantProcess) {
+      var head = sec.title + '\n' + sec.body.slice(0, 6).join('\n');
+      var tk = tokens(head), sc = 0;
+      for (var t in terms) if (tk[t]) sc += 3;
+      if (PROCESS_SEC.test(sec.title)) sc += wantProcess ? 4 : 1;
+      if (BAD_SEC.test(sec.title)) return -999;
+      if (/^【[^】]*(代码|程序|样例输出)/.test(sec.title)) return -999;
+      if (!sec.body.length) sc -= 3;
+      return sc;
+    }
+    function choosePos(terms, wantProcess, minIdx, need) {
+      var best = -1, bestSc = -999;
+      for (var i = 0; i < n; i++) {
+        if (i < minIdx || used[i]) continue;
+        var sc = scoreSection(secs[i], terms, wantProcess);
+        if (sc > bestSc) { bestSc = sc; best = i; }
+      }
+      return { idx: best, score: bestSc, ok: best >= 0 && bestSc >= need };
+    }
+    var tV1 = tokens((chapter && chapter.name || '') + ' ' + (video.kw || '') + ' ' + (video.title || ''));
+    var tV2 = tokens((video.title2 || '') + ' ' + (video.kw || ''));
+    var tA1 = tokens((A ? A.label(anims[0]) : '') + ' ' + anims[0]);
+    var tA2 = anims.length > 1 ? tokens((A ? A.label(anims[1]) : '') + ' ' + anims[1]) : null;
+    var tA3 = anims.length > 2 ? tokens((A ? A.label(anims[2]) : '') + ' ' + anims[2]) : null;
+    var rV1 = choosePos(tV1, false, 0, -999);
+    if (rV1.ok) { ins[rV1.idx + 1] = 'v1'; used[rV1.idx] = true; }
+    var rA1 = choosePos(tA1, true, rV1.ok ? rV1.idx + 1 : 0, -999);
+    if (!rA1.ok && rV1.ok) rA1 = choosePos(tA1, true, 0, -999);
+    if (rA1.ok) { ins[rA1.idx + 1] = 'a1'; used[rA1.idx] = true; }
+    var rV2 = choosePos(tV2, false, rV1.ok ? rV1.idx + 1 : 0, 2);
+    if (rV2.ok) { ins[rV2.idx + 1] = 'v2'; used[rV2.idx] = true; }
+    if (tA2) {
+      var rA2 = choosePos(tA2, true, rA1.ok ? rA1.idx + 1 : 0, 2);
+      if (rA2.ok) { ins[rA2.idx + 1] = 'a2'; used[rA2.idx] = true; }
+    }
+    if (tA3) {
+      var rA3 = choosePos(tA3, true, rA1.ok ? rA1.idx + 1 : 0, 3);
+      if (rA3.ok) { ins[rA3.idx + 1] = 'a3'; used[rA3.idx] = true; }
     }
     var html = '';
     for (var i = 0; i < n; i++) {
