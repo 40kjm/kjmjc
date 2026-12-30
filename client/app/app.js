@@ -374,11 +374,11 @@
       });
     });
   }
-  function openExamProblem(rec) {
+  function openExamProblem(rec, stay) {
     prob = { id: rec.id, title: rec.title, dif: window.KjmGuide ? window.KjmGuide.difName(rec.dif) : '',
              url: 'https://www.luogu.com.cn/problem/' + rec.id };
     probW = -1; probI = -1;
-    switchPage('code');
+    if (!stay) switchPage('code');
     $('probName').textContent = rec.id;
     $('probCrumbWrap').classList.remove('hidden');
     $('docView').classList.add('hidden');
@@ -386,7 +386,7 @@
     renderProblemPanel(prob, guideOfExam(rec));
     if (editor) editor.setValue(defaultCode());
     else { pendingCode = defaultCode(); initEditor(); }
-    note('已打开真题 ' + rec.id + '，可在「运行 / 样例测试 / 提交」中验证', 'out-dim');
+    if (!stay) note('已打开真题 ' + rec.id + '，可在「运行 / 样例测试 / 提交」中验证', 'out-dim');
   }
 
   /* ---- 真题库（GESP / CSP-J / CSP-S / CSP-X 全部真题 + 逐题解题指导） ---- */
@@ -487,11 +487,12 @@
       this.sel = rec;
       var its = $('examList').querySelectorAll('.exam-item');
       for (var i = 0; i < its.length; i++) its[i].classList.toggle('on', its[i].getAttribute('data-id') === rec.id);
+      openExamProblem(rec, true);   // 直接装进中间 IDE + 题面，不用再点一次
       this.showGuide(rec);
     },
     showGuide: function (rec) {
       loadGuideState(guideOfExam(rec), $('examGuide'), '',
-        '<div style="margin-top:10px"><button class="media-btn primary" id="exGoCode">打开 ' + esc(rec.id) + ' 开始写代码（做完按难度加小白币）</button></div>');
+        '<div style="margin-top:10px"><button class="media-btn primary" id="exGoCode">全屏打开 ' + esc(rec.id) + ' 写代码（做完按难度加小白币）</button></div>');
     }
   };
 
@@ -526,7 +527,7 @@
       editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, runCode);
       // 应用懒加载期间暂存的代码
       if (pendingCode != null) { editor.setValue(pendingCode); pendingCode = null; }
-      if (pageMap && !$('pageCode').classList.contains('hidden')) editor.layout();
+      if (pageMap && (!$('pageCode').classList.contains('hidden') || !$('pageExams').classList.contains('hidden'))) editor.layout();
       });
     }
     // 确保 loader.js 已加载后再 boot（首次点代码页时才加载 Monaco）
@@ -1865,8 +1866,20 @@
     tutorial: 'pageTutorial', exam: 'pageExam', exams: 'pageExams', code: 'pageCode', chat: 'pageChat',
     shop: 'pageShop', social: 'pageSocial', pm: 'pagePm'
   };
+  var ideHome = null;
+  function dockIde(which) {
+    var target = (which === 'exams') ? $('exIde') : $('pageCode');
+    var nodes = [$('editorWrap'), $('hsplit'), $('bottom')];
+    if (!target || !nodes[0]) return;
+    if (ideHome === which && nodes[0].parentNode === target) return;
+    for (var i = 0; i < nodes.length; i++) if (nodes[i]) target.appendChild(nodes[i]);
+    ideHome = which;
+    $('editorWrap').classList.remove('hidden');
+    if (editor) setTimeout(function () { editor.layout(); }, 0);
+  }
   function switchPage(which) {
     if (!pageMap[which]) return;
+    dockIde(which);
     if (which !== 'tutorial' && window.KjmMedia) window.KjmMedia.pause();
     if (which === 'tutorial' && window.KjmMedia) window.KjmMedia.activate();
     if (pageRestored) { try { localStorage.setItem('kjmCurPage', which); } catch (e) {} }
@@ -1881,10 +1894,10 @@
     // 左栏（章节 / 题目列表）只在教程页和 IDE 页显示；测试/聊天/我的/私聊 占满整块
     var withSide = (which === 'tutorial' || which === 'code');
     $('app').classList.toggle('hide-side', !withSide);
-    if (which === 'code') {
-      // 直接点"代码"标签时也要显示编辑器，避免整页空白；Monaco 在隐藏容器里初始化尺寸为 0，这里补一次 layout
+    if (which === 'code' || which === 'exams') {
+      // 直接点"代码"/"真题"标签时也要显示编辑器，避免整页空白；Monaco 在隐藏容器里初始化尺寸为 0，这里补一次 layout
       $('editorWrap').classList.remove('hidden');
-      initEditor();                       // 懒加载：第一次打开代码页才加载 Monaco
+      initEditor();                       // 懒加载：第一次打开 IDE 才加载 Monaco
       if (editor) editor.layout();
     }
     if (which === 'chat') { unread = 0; $('chatDot').classList.add('hidden'); chatPoll(); loadGroups(); }
