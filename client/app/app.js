@@ -13,7 +13,7 @@
   var chatName = '', chatLastId = 0, chatTimer = null, chatES = null, unread = 0;
   var me = null;                    // 我的资料（币/好友码/装扮）
   var profileNamed = false;         // 云端是否已确认昵称（以服务端为准，重装不丢）
-  var APP_VER = 'V12.1.1';          // 客户端本地版本，用于自动更新比对
+  var APP_VER = 'V12.1.2';          // 客户端本地版本，用于自动更新比对
   var deviceId = '';                // 本机持久设备凭证（服务端身份隔离，同网不串号）
   function devParam() { return deviceId ? '&device=' + enc(deviceId) : ''; }
   var catalog = [], myFriends = [], pmWith = null, pmLastId = 0, pmTimer = null;
@@ -167,9 +167,8 @@
     $('chapName').textContent = cur.name || ('第 ' + w + ' 章');
     $('probName').textContent = '教程';
     $('probCrumbWrap').classList.add('hidden');
-    $('docView').textContent = cur.text;
-    $('docView').classList.remove('hidden');
-    if (window.KjmMedia) window.KjmMedia.render(w, cur, $('docMedia'));
+    if (window.KjmMedia) window.KjmMedia.renderChapter(w, cur, $('docView'), $('docMedia'));
+    else { $('docView').textContent = cur.text; $('docView').classList.remove('hidden'); }
     $('editorWrap').classList.add('hidden');
     // 进章节：先只显示章节目录；loadProblems 成功后才切到题目列表（见 renderProblemList）
     $('chapterList').classList.remove('hidden');

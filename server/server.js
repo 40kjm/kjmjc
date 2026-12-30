@@ -98,7 +98,7 @@ const DEPLOY_KEY = process.env.KJM_DEPLOY_KEY || 'CHANGE_ME_DEPLOY_KEY';
 
 // 管理员密码：存 data/admin_secret.json，可由作者在线修改；文件不存在时用环境变量或默认值
 const ADMIN_SECRET_FILE = path.join(__dirname, 'data', 'admin_secret.json');
-const DEFAULT_ADMIN_PASS = process.env.ADMIN_PASS || 'CHANGE_ME_ADMIN_PASS';
+const DEFAULT_ADMIN_PASS = process.env.ADMIN_PASS || 'kjm2026';
 function readAdminPass() {
   try {
     const o = JSON.parse(fs.readFileSync(ADMIN_SECRET_FILE, 'utf8'));
@@ -124,7 +124,7 @@ const FAVICON_FILE = path.join(__dirname, 'public', 'favicon.jpg');
 const CLIENT_FILE = path.join(__dirname, 'public', 'kjm.exe');
 const DESKTOP_FILE = path.join(__dirname, 'public', 'kjm-ide.zip');
 const SETUP_FILE = path.join(__dirname, 'public', 'kjm-setup.exe');
-const DESKTOP_VER = process.env.DESKTOP_VER || 'V12.1.1';
+const DESKTOP_VER = process.env.DESKTOP_VER || 'V12.1.2';
 const CLIENT_VER = process.env.CLIENT_VER || 'V8.4.1';
 let FAVICON_BUF = null;
 try {
@@ -1319,6 +1319,16 @@ const CHANGELOG = [
   {
     group: '客户端（c++教程）',
     list: [
+      {
+        ver: 'V12.1.2',
+        date: '2026-12-29',
+        name: '视频与动画穿插进教程正文 / 每章专属讲解视频',
+        items: [
+          '视频讲解与算法动画穿插到章节正文里，边读边看，按「视频 → 动画 → 视频 → 动画」交替出现；进入章节即自动加载，切离教程页自动释放',
+          '57 章全部配上与本章知识点对应的 B 站讲解视频，每章 2 个不同视频，可在正文里直接换源播放',
+          '动画演示扩充到 32 种，按章节主题精确匹配（递归、排序、二分、贪心、图论、树形结构、数论、字符串、考纲路线等），不再各章共用同一套动画',
+        ],
+      },
       {
         ver: 'V12.1.1',
         date: '2026-12-29',

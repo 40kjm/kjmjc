@@ -834,3 +834,30 @@ input.vip-blue-input { color: #79c0ff !important; font-weight: 600; border-color
   align-items: center; justify-content: center; gap: 10px; padding: 16px;
   text-align: center; background: #0d1420; border-radius: 8px;
 }
+
+/* 正文穿插：视频与动画按讲解顺序交替出现，进章自动加载 */
+.doc { white-space: normal; }
+.doc-sec { margin-bottom: 14px; }
+.doc-sec-title {
+  margin: 0 0 8px; font-size: 16px; font-weight: 700; color: var(--accent);
+  letter-spacing: .3px; border-left: 3px solid var(--accent); padding-left: 10px;
+}
+.doc-body {
+  white-space: pre-wrap; tab-size: 4;
+  font: 14px/1.9 "Microsoft YaHei", "Segoe UI", sans-serif; color: #d9e0ed;
+}
+.inline-media {
+  margin: 16px 0; padding: 12px 14px; border-radius: 10px;
+  background: #0d1420; border: 1px solid var(--line-soft);
+}
+.im-video { border-left: 3px solid #5aa9ff; }
+.im-anim { border-left: 3px solid #4ade80; }
+.im-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.im-head b { font-size: 13px; color: #ffd166; }
+.im-title { font-size: 12px; color: var(--dim); flex: 1 1 180px; }
+.im-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.im-bar input {
+  flex: 1 1 240px; min-width: 140px; padding: 5px 8px; border-radius: 6px;
+  border: 1px solid var(--line-soft); background: #162032; color: #d9e0ed; font-size: 12px;
+}
+.inline-media .anim-counter { font-size: 12px; color: var(--dim); }
