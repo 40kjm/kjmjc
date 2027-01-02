@@ -13,7 +13,7 @@
   var chatName = '', chatLastId = 0, chatTimer = null, chatES = null, unread = 0;
   var me = null;                    // 我的资料（币/好友码/装扮）
   var profileNamed = false;         // 云端是否已确认昵称（以服务端为准，重装不丢）
-  var APP_VER = 'V12.2.0';          // 客户端本地版本，用于自动更新比对
+  var APP_VER = 'V12.2.1';          // 客户端本地版本，用于自动更新比对
   var deviceId = '';                // 本机持久设备凭证（服务端身份隔离，同网不串号）
   function devParam() { return deviceId ? '&device=' + enc(deviceId) : ''; }
   var catalog = [], myFriends = [], pmWith = null, pmLastId = 0, pmTimer = null;
@@ -2487,63 +2487,85 @@
     });
   };
 
-  /* ---- 分隔条拖拽：调整侧栏宽度 / 底栏高度 ---- */
+  /* ---- 分隔条拖拽：像桌面软件一样调整各区域大小 ---- */
   function initSplitters() {
-    var app = $('app');
-    var vs = $('vsplit'), hs = $('hsplit');
+    var app = $('app'), exBody = $('exBody'), editorWrap = $('editorWrap'), bottom = $('bottom');
     var saved = null;
     try { saved = JSON.parse(localStorage.getItem('kjmLayout') || 'null'); } catch (e) {}
     if (saved && saved.sideW > 120) $('side').style.width = saved.sideW + 'px';
     if (saved && saved.bottomH > 80) app.style.setProperty('--bottom-h', saved.bottomH + 'px');
+    if (saved && saved.examListW >= 10 && saved.examListW <= 60) exBody.style.setProperty('--exam-list-w', saved.examListW + '%');
+    if (saved && saved.examGuideW >= 10 && saved.examGuideW <= 60) exBody.style.setProperty('--exam-guide-w', saved.examGuideW + '%');
+    if (saved && saved.probH >= 56 && saved.probH <= 600) editorWrap.style.setProperty('--prob-h', saved.probH + 'px');
+    if (saved && saved.ioW >= 15 && saved.ioW <= 85) bottom.style.setProperty('--io-w', saved.ioW + '%');
+
+    function pctOr(el, name, def) {
+      var v = parseFloat(el.style.getPropertyValue(name));
+      return isFinite(v) ? v : def;
+    }
+    function pxOr(el, name, def) {
+      var v = parseInt(el.style.getPropertyValue(name), 10);
+      return isFinite(v) ? v : def;
+    }
     function persist() {
       try {
-        var h = parseInt(app.style.getPropertyValue('--bottom-h'), 10);
-        if (!h) h = parseInt(getComputedStyle(app).getPropertyValue('--bottom-h'), 10) || 200;
         localStorage.setItem('kjmLayout', JSON.stringify({
           sideW: parseInt($('side').style.width, 10) || 262,
-          bottomH: h
+          bottomH: pxOr(app, '--bottom-h', 200),
+          examListW: pctOr(exBody, '--exam-list-w', 22),
+          examGuideW: pctOr(exBody, '--exam-guide-w', 24),
+          probH: pxOr(editorWrap, '--prob-h', 200),
+          ioW: pctOr(bottom, '--io-w', 50)
         }));
       } catch (e) {}
-      if (window.chrome && window.chrome.webview) {
-        // 让 WebView 重新布局 Monaco
-        if (editor) editor.layout();
-      }
+      if (editor) editor.layout();
     }
-    vs.onmousedown = function (e) {
-      e.preventDefault(); this.classList.add('drag');
-      var startX = e.clientX, startW = $('side').getBoundingClientRect().width;
-      function move(ev) {
-        var w = Math.max(150, Math.min(520, startW + ev.clientX - startX));
-        $('side').style.width = w + 'px';
-        if (editor) editor.layout();
-      }
-      function up() {
-        document.removeEventListener('mousemove', move);
-        document.removeEventListener('mouseup', up);
-        vs.classList.remove('drag'); persist();
-      }
-      document.addEventListener('mousemove', move);
-      document.addEventListener('mouseup', up);
-    };
-    hs.onmousedown = function (e) {
-      e.preventDefault(); this.classList.add('drag');
-      var startY = e.clientY;
-      var curH = app.style.getPropertyValue('--bottom-h');
-      if (!curH) curH = getComputedStyle(app).getPropertyValue('--bottom-h');
-      var startH = parseInt(curH, 10) || 200;
-      function move(ev) {
-        var h = Math.max(90, Math.min(520, startH + startY - ev.clientY));
-        app.style.setProperty('--bottom-h', h + 'px');
-        if (editor) editor.layout();
-      }
-      function up() {
-        document.removeEventListener('mousemove', move);
-        document.removeEventListener('mouseup', up);
-        hs.classList.remove('drag'); persist();
-      }
-      document.addEventListener('mousemove', move);
-      document.addEventListener('mouseup', up);
-    };
+    function drag(el, init, apply) {
+      if (!el) return;
+      el.onmousedown = function (e) {
+        if (e.button !== 0) return;
+        e.preventDefault(); this.classList.add('drag');
+        var st = init(), sx = e.clientX, sy = e.clientY;
+        function move(ev) { apply(st, ev.clientX - sx, ev.clientY - sy); if (editor) editor.layout(); }
+        function up() {
+          document.removeEventListener('mousemove', move);
+          document.removeEventListener('mouseup', up);
+          el.classList.remove('drag'); persist();
+        }
+        document.addEventListener('mousemove', move);
+        document.addEventListener('mouseup', up);
+      };
+    }
+    // 左侧导航 ↔ 主区
+    drag($('vsplit'),
+      function () { return $('side').getBoundingClientRect().width; },
+      function (w, dx) { $('side').style.width = Math.max(150, Math.min(520, w + dx)) + 'px'; });
+    // 编辑器 ↔ 运行结果
+    drag($('hsplit'),
+      function () { return pxOr(app, '--bottom-h', 200); },
+      function (h, dx, dy) { app.style.setProperty('--bottom-h', Math.max(90, Math.min(620, h - dy)) + 'px'); });
+    // 真题页：真题列表 ↔ 中间 IDE
+    drag($('exSplitL'),
+      function () { return { bw: exBody.getBoundingClientRect().width || 1, list: pctOr(exBody, '--exam-list-w', 22), guide: pctOr(exBody, '--exam-guide-w', 24) }; },
+      function (st, dx) {
+        var minL = 150 / st.bw * 100, maxL = Math.max(minL, 100 - st.guide - 260 / st.bw * 100);
+        exBody.style.setProperty('--exam-list-w', Math.max(minL, Math.min(maxL, st.list + dx / st.bw * 100)).toFixed(2) + '%');
+      });
+    // 真题页：中间 IDE ↔ 分级引导
+    drag($('exSplitR'),
+      function () { return { bw: exBody.getBoundingClientRect().width || 1, list: pctOr(exBody, '--exam-list-w', 22), guide: pctOr(exBody, '--exam-guide-w', 24) }; },
+      function (st, dx) {
+        var minR = 180 / st.bw * 100, maxR = Math.max(minR, 100 - st.list - 260 / st.bw * 100);
+        exBody.style.setProperty('--exam-guide-w', Math.max(minR, Math.min(maxR, st.guide - dx / st.bw * 100)).toFixed(2) + '%');
+      });
+    // 题面 ↔ 代码编辑器
+    drag($('probSplit'),
+      function () { return { h: pxOr(editorWrap, '--prob-h', 200), max: Math.max(56, editorWrap.getBoundingClientRect().height - 120) }; },
+      function (st, dx, dy) { editorWrap.style.setProperty('--prob-h', Math.max(56, Math.min(st.max, st.h + dy)) + 'px'); });
+    // stdin ↔ 程序输出
+    drag($('ioSplit'),
+      function () { return { bw: bottom.querySelector('.run-io').getBoundingClientRect().width || 1, w: pctOr(bottom, '--io-w', 50) }; },
+      function (st, dx) { bottom.style.setProperty('--io-w', Math.max(15, Math.min(85, st.w + dx / st.bw * 100)).toFixed(2) + '%'); });
   }
 
   /* ---- 启动 ---- */

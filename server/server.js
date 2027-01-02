@@ -124,7 +124,7 @@ const FAVICON_FILE = path.join(__dirname, 'public', 'favicon.jpg');
 const CLIENT_FILE = path.join(__dirname, 'public', 'kjm.exe');
 const DESKTOP_FILE = path.join(__dirname, 'public', 'kjm-ide.zip');
 const SETUP_FILE = path.join(__dirname, 'public', 'kjm-setup.exe');
-const DESKTOP_VER = process.env.DESKTOP_VER || 'V12.2.0';
+const DESKTOP_VER = process.env.DESKTOP_VER || 'V12.2.1';
 const CLIENT_VER = process.env.CLIENT_VER || 'V8.4.1';
 let FAVICON_BUF = null;
 try {
@@ -1319,6 +1319,15 @@ const CHANGELOG = [
   {
     group: '客户端（c++教程）',
     list: [
+      {
+        ver: 'V12.2.1',
+        date: '2027-01-02',
+        name: '各区域可像 Windows 一样拖拽调整大小',
+        items: [
+          '新增真题列表/中间 IDE、中间 IDE/分级引导、题面/代码编辑器、输入/输出区四条可拖拽分隔条；连同原有左侧栏与运行框高度分隔条，所有区域均可自由调整大小',
+          '拖动结果自动保存到本地（kjmLayout），重启后保持；拖动时实时刷新 Monaco 编辑器尺寸',
+        ],
+      },
       {
         ver: 'V12.2.0',
         date: '2026-12-30',
