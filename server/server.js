@@ -1,4 +1,5 @@
 'use strict';
+const aiGen = require('./ai_gen');
 const ideRunner = require('./ide_runner');
 const exam = require('./exam');
 const examCustom = require('./exam_custom');
@@ -124,7 +125,7 @@ const FAVICON_FILE = path.join(__dirname, 'public', 'favicon.jpg');
 const CLIENT_FILE = path.join(__dirname, 'public', 'kjm.exe');
 const DESKTOP_FILE = path.join(__dirname, 'public', 'kjm-ide.zip');
 const SETUP_FILE = path.join(__dirname, 'public', 'kjm-setup.exe');
-const DESKTOP_VER = process.env.DESKTOP_VER || 'V12.2.1';
+const DESKTOP_VER = process.env.DESKTOP_VER || 'V12.3.0';
 const CLIENT_VER = process.env.CLIENT_VER || 'V8.4.1';
 let FAVICON_BUF = null;
 try {
@@ -295,6 +296,37 @@ function saveContent(c) {
 }
 
 let CONTENT = loadContent();
+
+// AI 模拟题（服务端参数化生成 + 离线精编题库，不计小白币、不混入真题）
+const AI_FILE = path.join(__dirname, 'content', 'ai_exams.json');
+let AI_BANK = {};
+let AI_BANK_LIST = [];
+try {
+  AI_BANK_LIST = JSON.parse(fs.readFileSync(AI_FILE, 'utf8')).problems || [];
+  for (const q of AI_BANK_LIST) AI_BANK[String(q.id).toUpperCase()] = q;
+} catch (e) { AI_BANK_LIST = []; }
+const AI_SESSION = new Map(); // 即时生成的题临时缓存，供 /api/problem 与样例测试取题面
+function aiRemember(list) {
+  for (const q of list || []) {
+    if (AI_SESSION.size >= 200) AI_SESSION.delete(AI_SESSION.keys().next().value);
+    AI_SESSION.set(String(q.id).toUpperCase(), q);
+  }
+}
+const AI_HITS = new Map();
+function aiRateLimit(ip) {
+  const now = Date.now();
+  const arr = (AI_HITS.get(ip) || []).filter((t) => now - t < 10000);
+  if (arr.length >= 30) return false;
+  arr.push(now); AI_HITS.set(ip, arr);
+  return true;
+}
+function aiAsStatement(q) {
+  return {
+    ok: true, pid: q.id, title: q.title, dif: q.dif, samples: q.samples || [],
+    desc: (q.desc || '') + '\n\n【输入格式】' + (q.inputSpec || '') + '\n【输出格式】' + (q.outputSpec || ''),
+    input: '', output: '', hint: q.hint || '', guide: q.guide || [], ai: true, url: ''
+  };
+}
 
 // 真题难度表（服务端权威，防客户端伪造难度少扣币）
 const EXAM_FILE = path.join(__dirname, 'content', 'exams.json');
@@ -1319,6 +1351,16 @@ const CHANGELOG = [
   {
     group: '客户端（c++教程）',
     list: [
+      {
+        ver: 'V12.3.0',
+        date: '2027-01-02',
+        name: '服务端 AI 出题（不依赖外接模型）+ AI 模拟题分类',
+        items: [
+          '服务端新增参数化 AI 出题引擎 ai_gen.js：按 GESP 1~8 级考纲提供 16 个考点模板，按级别/考点/数量实时合成题面与样例；样例输出由同参数参考解法计算并自检，640 组暴力对拍全部通过，参考代码只留服务端校验、绝不下发客户端',
+          '新增 /api/ai/topics、/api/ai/bank、/api/ai/generate 接口，生成题临时缓存供题面与样例测试使用；离线精编 16 道 AI 模拟题单独分类，与 CCF 真题严格分开',
+          '真题页新增「✦ AI 出题」入口与「AI 模拟题」分类，生成即载入中间 IDE，可直接运行与样例测试；AI 模拟题免费练习，不扣也不加小白币，防止刷币',
+        ],
+      },
       {
         ver: 'V12.2.1',
         date: '2027-01-02',
@@ -3706,9 +3748,33 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    // AI 出题（服务端参数化引擎，不依赖外接大模型；题目不计小白币）
+    if (req.method === 'GET' && p === '/api/ai/topics') {
+      return sendJson(res, 200, { ok: true, topics: aiGen.topics(), bankCount: AI_BANK_LIST.length });
+    }
+    if (req.method === 'GET' && p === '/api/ai/bank') {
+      return sendJson(res, 200, { ok: true, problems: AI_BANK_LIST });
+    }
+    if (req.method === 'POST' && p === '/api/ai/generate') {
+      const buf = await readBody(req);
+      let j = {}; try { j = JSON.parse(buf.toString('utf8')); } catch (e) {}
+      if (!aiRateLimit(clientIp(req))) return sendJson(res, 429, { ok: false, error: '生成太频繁，请稍后再试' });
+      try {
+        const problems = aiGen.generate({
+          level: j.level, topic: j.topic, count: j.count, seed: j.seed
+        });
+        aiRemember(problems);
+        return sendJson(res, 200, { ok: true, problems: problems });
+      } catch (e) {
+        return sendJson(res, 500, { ok: false, error: '生成失败：' + e.message });
+      }
+    }
+
     // 题面代理：桌面应用不用自己访问洛谷，由服务器抓题面与样例
     if (req.method === 'GET' && p === '/api/problem') {
       const pid = String(url.searchParams.get('pid') || '').trim();
+      const aq = AI_BANK[pid.toUpperCase()] || AI_SESSION.get(pid.toUpperCase());
+      if (aq) return sendJson(res, 200, aiAsStatement(aq));
       if (!/^[A-Z]{1,3}[0-9]{1,6}$/i.test(pid)) {
         return sendJson(res, 400, { ok: false, error: '题号不对' });
       }

@@ -13,7 +13,7 @@
   var chatName = '', chatLastId = 0, chatTimer = null, chatES = null, unread = 0;
   var me = null;                    // 我的资料（币/好友码/装扮）
   var profileNamed = false;         // 云端是否已确认昵称（以服务端为准，重装不丢）
-  var APP_VER = 'V12.2.1';          // 客户端本地版本，用于自动更新比对
+  var APP_VER = 'V12.3.0';          // 客户端本地版本，用于自动更新比对
   var deviceId = '';                // 本机持久设备凭证（服务端身份隔离，同网不串号）
   function devParam() { return deviceId ? '&device=' + enc(deviceId) : ''; }
   var catalog = [], myFriends = [], pmWith = null, pmLastId = 0, pmTimer = null;
@@ -249,9 +249,28 @@
       bs[j].onclick = function () { unlockGuideLevel(Number(this.getAttribute('data-unlock'))); };
     }
   }
+  function drawAiGuideView() {
+    if (!guideView || !guideView.info) return;
+    var v = guideView, rec = v.info, g = rec.guide || [];
+    var lv = window.KjmGuide ? window.KjmGuide.difName(rec.dif) : '';
+    var h = '<div class="guide-box">' +
+      '<div class="guide-head"><b>分级解题引导 · AI 模拟题（免费）</b>' +
+      '<span class="guide-meta">AI模拟 · ' + esc(rec.lvl || '') + ' · ' + esc(lv) + '</span></div>' +
+      '<div class="guide-sec">★ 由服务端参数化生成，与 CCF 真题分开；不扣小白币、做完也不加币，仅供练习。</div>' +
+      (g[0] ? '<div class="guide-sec">① 方向提示：' + esc(g[0]) + '</div>' : '') +
+      (g[1] ? '<div class="guide-sec">② 关键步骤：' + esc(g[1]) + '</div>' : '') +
+      (g[2] ? '<div class="guide-sec">③ 完整引导：' + esc(g[2]) + '</div>' : '') +
+      '</div>';
+    v.container.innerHTML = (v.prefix || '') + h + (v.suffix || '');
+    var back = v.container.querySelector('#btnProbBack');
+    if (back) back.onclick = showProbStatement;
+    var go = v.container.querySelector('#exGoCode');
+    if (go) go.onclick = function () { openExamProblem(rec); };
+  }
   function loadGuideState(info, container, prefix, suffix) {
     if (!window.KjmGuide) return;
     guideView = { info: info, container: container, prefix: prefix || '', suffix: suffix || '', state: null };
+    if (info && info.ai) { drawAiGuideView(); return; }
     drawGuideView();   // 先显示扣币规则和价格，不等网络
     if (!state.online) {
       guideView.state = { free: true, paidLevel: 3, coins: 0, rule: window.KjmGuide.rule(info.dif) };
@@ -299,7 +318,9 @@
   function showProbStatement() {
     $('probInfo').innerHTML = probStatementHtml +
       (probGuideInfo && window.KjmGuide
-        ? '<button class="prob-guide-btn" id="btnProbGuide">查看分级解题指导（看题解扣小白币 · 按难度计价 · 不直接出答案）</button>' : '');
+        ? '<button class="prob-guide-btn" id="btnProbGuide">' +
+          (probGuideInfo.ai ? '查看免费三级解题引导（AI 模拟题不计小白币）' :
+            '查看分级解题指导（看题解扣小白币 · 按难度计价 · 不直接出答案）') + '</button>' : '');
     var b = $('btnProbGuide');
     if (b) b.onclick = showProbGuide;
   }
@@ -325,10 +346,12 @@
     };
   }
   function guideOfExam(rec) {
-    return {
+    var g = {
       id: rec.id, title: rec.title, cat: rec.cat, yr: rec.yr, mo: rec.mo, lvl: rec.lvl,
       dif: rec.dif, rate: rec.rate, tags: tagNamesOf(rec.tags), chapters: chapters
     };
+    if (rec.ai) { g.ai = true; g.guide = rec.guide || []; }
+    return g;
   }
   function renderProblemPanel(p, gInfo) {
     probGuideInfo = gInfo || null;
@@ -337,6 +360,11 @@
                '地址：' + (p.url || '') + '\n\n题目详情加载中...';
     probStatementHtml = esc(info);
     showProbStatement();
+    if (p.ai) {
+      probStatementHtml = esc('【' + (p.title || '') + '】 ' + (p.dif || '') + '\n\n' + (p.desc || ''));
+      showProbStatement();
+      return;
+    }
     call('getStatement', { pid: p.id }, function (s) {
       if (!s.ok) { probStatementHtml = esc(info + '\n（题面加载失败，可点下方解题指导里的「洛谷题面」查看）'); showProbStatement(); return; }
       var t = '【' + (p.title || '') + '】 ' + (p.dif || '') + '　' + (p.url || '') + '\n\n';
@@ -375,8 +403,18 @@
     });
   }
   function openExamProblem(rec, stay) {
+    var isAi = !!rec.ai, aiDesc = '';
+    if (isAi) {
+      aiDesc = (rec.desc || '') + '\n\n【输入格式】' + (rec.inputSpec || '') +
+        '\n【输出格式】' + (rec.outputSpec || '') + '\n\n【样例】\n';
+      var ss = rec.samples || [];
+      for (var si = 0; si < ss.length; si++) {
+        aiDesc += '样例 ' + (si + 1) + '\n输入:\n' + ss[si][0] + '\n输出:\n' + ss[si][1] + '\n';
+      }
+    }
     prob = { id: rec.id, title: rec.title, dif: window.KjmGuide ? window.KjmGuide.difName(rec.dif) : '',
-             url: 'https://www.luogu.com.cn/problem/' + rec.id };
+             url: isAi ? '' : ('https://www.luogu.com.cn/problem/' + rec.id),
+             ai: isAi, desc: aiDesc, samples: rec.samples || [] };
     probW = -1; probI = -1;
     if (!stay) switchPage('code');
     $('probName').textContent = rec.id;
@@ -386,7 +424,7 @@
     renderProblemPanel(prob, guideOfExam(rec));
     if (editor) editor.setValue(defaultCode());
     else { pendingCode = defaultCode(); initEditor(); }
-    if (!stay) note('已打开真题 ' + rec.id + '，可在「运行 / 样例测试 / 提交」中验证', 'out-dim');
+    if (!stay) note('已打开' + (isAi ? 'AI 模拟题 ' : '真题 ') + rec.id + '，可在「运行 / 样例测试」中验证', 'out-dim');
   }
 
   /* ---- 真题库（GESP / CSP-J / CSP-S / CSP-X 全部真题 + 逐题解题指导） ---- */
@@ -400,20 +438,30 @@
       this.loading = true;
       var self = this;
       fetch('exams.json').then(function (r) { return r.json(); }).then(function (d) {
-        self.data = d; self.loading = false;
-        if (window.KjmGuide) window.KjmGuide.chapters = chapters;
-        var years = {}, cats = {};
-        for (var i = 0; i < d.exams.length; i++) {
-          years[d.exams[i].yr] = 1;
-          cats[d.exams[i].cat] = 1;
-        }
-        var ysel = $('exYear');
-        Object.keys(years).sort().reverse().forEach(function (y) {
-          var o = document.createElement('option'); o.value = y; o.textContent = y + ' 年'; ysel.appendChild(o);
+        apiGet('/api/ai/bank', function (ad) {
+          if (ad && ad.ok && ad.problems) {
+            var ids = {};
+            for (var z = 0; z < d.exams.length; z++) ids[d.exams[z].id] = 1;
+            for (var k = 0; k < ad.problems.length; k++) {
+              var q = Object.assign({ cat: 'AI模拟', yr: 0 }, ad.problems[k]);
+              if (!ids[q.id]) { d.exams.push(q); ids[q.id] = 1; }
+            }
+          }
+          self.data = d; self.loading = false;
+          if (window.KjmGuide) window.KjmGuide.chapters = chapters;
+          var years = {}, cats = {};
+          for (var i = 0; i < d.exams.length; i++) {
+            if (d.exams[i].yr) years[d.exams[i].yr] = 1;
+            cats[d.exams[i].cat] = 1;
+          }
+          var ysel = $('exYear');
+          Object.keys(years).sort().reverse().forEach(function (y) {
+            var o = document.createElement('option'); o.value = y; o.textContent = y + ' 年'; ysel.appendChild(o);
+          });
+          self.bind();
+          self.refreshLevels();
+          self.render();
         });
-        self.bind();
-        self.refreshLevels();
-        self.render();
       }).catch(function (e) {
         self.loading = false;
         $('examGuide').innerHTML = '<div class="ex-empty">真题库加载失败：' + esc(e.message) + '</div>';
@@ -425,6 +473,7 @@
       $('exYear').onchange = function () { self.refreshLevels(); self.render(); };
       $('exLevel').onchange = function () { self.render(); };
       $('exKw').oninput = function () { self.render(); };
+      $('exAiBtn').onclick = function () { self.aiPanel(); };
       $('exOpenCode').onclick = function () { if (self.sel) openExamProblem(self.sel); else note('先选一道真题', 'out-err'); };
     },
     refreshLevels: function () {
@@ -491,8 +540,73 @@
       this.showGuide(rec);
     },
     showGuide: function (rec) {
-      loadGuideState(guideOfExam(rec), $('examGuide'), '',
-        '<div style="margin-top:10px"><button class="media-btn primary" id="exGoCode">全屏打开 ' + esc(rec.id) + ' 写代码（做完按难度加小白币）</button></div>');
+      var suffix = rec.ai
+        ? '<div style="margin-top:10px"><button class="media-btn primary" id="exGoCode">全屏打开 ' + esc(rec.id) + ' 写代码（AI 模拟题不计小白币）</button></div>'
+        : '<div style="margin-top:10px"><button class="media-btn primary" id="exGoCode">全屏打开 ' + esc(rec.id) + ' 写代码（做完按难度加小白币）</button></div>';
+      loadGuideState(guideOfExam(rec), $('examGuide'), '', suffix);
+    },
+    aiTopics: null,
+    aiPanel: function () {
+      var self = this;
+      function paint() {
+        var T = self.aiTopics || [], lv = Number($('aiLevel') ? $('aiLevel').value : 1) || 1;
+        var cur = T.filter(function (x) { return x.level === lv; })[0] || { topics: [] };
+        var sel = $('aiTopic');
+        if (sel) {
+          sel.innerHTML = '<option value="">随机考点</option>' + cur.topics.map(function (t) {
+            return '<option value="' + esc(t.id) + '">' + esc(t.name) + '</option>';
+          }).join('');
+        }
+      }
+      var opts = '';
+      for (var i = 1; i <= 8; i++) opts += '<option value="' + i + '">' + '一二三四五六七八'[i - 1] + '级</option>';
+      $('examGuide').innerHTML = '<div class="guide-box">' +
+        '<div class="guide-head"><b>AI 出题 · 服务端参数化生成</b><span class="guide-meta">不接外接模型</span></div>' +
+        '<div class="guide-sec">按 GESP 考纲和级别实时合成题目与样例，样例由同参数参考解法算出并自检；' +
+        '参考代码只留在服务端校验，绝不直接给答案。AI 模拟题免费练习，不扣也不加小白币。</div>' +
+        '<div class="guide-sec">级别 <select id="aiLevel" style="margin:0 6px">' + opts + '</select>' +
+        ' 考点 <select id="aiTopic" style="margin:0 6px"><option value="">随机考点</option></select>' +
+        ' 数量 <select id="aiNum" style="margin:0 6px"><option value="1">1 题</option><option value="2">2 题</option><option value="3">3 题</option></select></div>' +
+        '<div style="margin-top:10px"><button class="media-btn primary" id="aiGenBtn">✦ 生成新题</button> ' +
+        '<button class="media-btn" id="aiBankBtn">精编题库 16 题</button></div>' +
+        '<div class="guide-sec" id="aiGenMsg">选择级别后点「生成新题」；或切换到「AI 模拟题」分类查看常驻精编题。</div></div>';
+      $('aiLevel').onchange = paint;
+      $('aiBankBtn').onclick = function () {
+        $('exCat').value = 'AI模拟'; $('exYear').value = 'ALL'; $('exLevel').value = 'ALL'; $('exKw').value = '';
+        self.refreshLevels(); self.render();
+      };
+      $('aiGenBtn').onclick = function () { self.generateAi(); };
+      if (self.aiTopics) { paint(); return; }
+      apiGet('/api/ai/topics', function (d) {
+        if (d && d.ok) { self.aiTopics = d.topics || []; paint(); }
+        else { var m = $('aiGenMsg'); if (m) m.textContent = '连接服务端失败，AI 出题暂不可用'; }
+      });
+    },
+    generateAi: function () {
+      var self = this, msg = $('aiGenMsg');
+      if (msg) msg.textContent = '正在服务端生成并自检样例...';
+      apiPost('/api/ai/generate', {
+        level: Number($('aiLevel') ? $('aiLevel').value : 1) || 1,
+        topic: $('aiTopic') ? $('aiTopic').value : '',
+        count: Number($('aiNum') ? $('aiNum').value : 1) || 1
+      }, function (d) {
+        if (!d || !d.ok || !d.problems || !d.problems.length) {
+          if (msg) msg.textContent = '生成失败：' + ((d && d.error) || '服务端未响应');
+          return;
+        }
+        var ids = {};
+        for (var i = 0; i < self.data.exams.length; i++) ids[self.data.exams[i].id] = 1;
+        var added = [];
+        for (var k = 0; k < d.problems.length; k++) {
+          var q = Object.assign({ cat: 'AI模拟', yr: 0 }, d.problems[k]);
+          if (ids[q.id]) continue;
+          self.data.exams.unshift(q); ids[q.id] = 1; added.push(q);
+        }
+        $('exCat').value = 'AI模拟'; $('exYear').value = 'ALL'; $('exLevel').value = 'ALL'; $('exKw').value = '';
+        self.refreshLevels(); self.sel = null; self.render();
+        if (added.length) self.select(added[0]);
+        if (msg) msg.textContent = '已生成 ' + added.length + ' 道新题并载入中间 IDE';
+      });
     }
   };
 
