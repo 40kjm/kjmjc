@@ -2,6 +2,7 @@
 (function () {
   'use strict';
 
+  function md(s) { return window.KjmMarkdown ? window.KjmMarkdown.inline(s) : esc(s); }
   function esc(s) {
     return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
       .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -364,9 +365,9 @@
     var h = '';
     if (level === 1) {
       h += '<div class="guide-sec"><h4>第 1 级 · 方向提示（还不定答案）</h4>' +
-        '<p><b>算法方向：</b>' + esc(main.dir) + '</p>' +
+        '<p><b>算法方向：</b>' + md(main.dir) + '</p>' +
         '<p><b>复杂度目标：</b>' + esc(main.complexity) + '</p>';
-      if (extras.length) h += '<p><b>相关方向：</b>' + extras.map(function (x) { return esc(x.title + '：' + x.dir); }).join('　/　') + '</p>';
+      if (extras.length) h += '<p><b>相关方向：</b>' + extras.map(function (x) { return md(x.title + '：' + x.dir); }).join('　/　') + '</p>';
       if (chs.length) h += '<p><b>先补教程：</b>' + chs.map(function (x) {
         return '<button class="guide-ch" data-guide-ch="' + x.w + '">第 ' + x.w + ' 章 · ' + esc(x.name) + '</button>';
       }).join(' ') + '</p>';
@@ -375,12 +376,12 @@
     }
     if (level === 2) {
       h += '<div class="guide-sec"><h4>第 2 级 · 关键步骤（只给框架，不写答案代码）</h4><ol>';
-      for (var i = 0; i < main.frame.length; i++) h += '<li>' + esc(main.frame[i]) + '</li>';
+      for (var i = 0; i < main.frame.length; i++) h += '<li>' + md(main.frame[i]) + '</li>';
       h += '</ol><p><b>你还需要自己补全：</b>变量定义、初始化、循环边界、具体转移/更新式与输出格式。本站不提供可 AC 的答案代码。</p>';
       if (extras.length) {
         h += '<p><b>补充框架：</b></p><ul>';
         for (var e = 0; e < Math.min(extras.length, 2); e++) {
-          for (var f = 0; f < Math.min(extras[e].frame.length, 2); f++) h += '<li>[' + esc(extras[e].title) + '] ' + esc(extras[e].frame[f]) + '</li>';
+          for (var f = 0; f < Math.min(extras[e].frame.length, 2); f++) h += '<li>[' + esc(extras[e].title) + '] ' + md(extras[e].frame[f]) + '</li>';
         }
         h += '</ul>';
       }
@@ -388,17 +389,17 @@
       return h;
     }
     h += '<div class="guide-sec"><h4>第 3 级 · 完整引导式题解（思路到位，代码自己写）</h4><ol>';
-    for (var s = 0; s < main.steps.length; s++) h += '<li>' + esc(main.steps[s]) + '</li>';
+    for (var s = 0; s < main.steps.length; s++) h += '<li>' + md(main.steps[s]) + '</li>';
     h += '</ol>';
     for (var x2 = 0; x2 < Math.min(extras.length, 2); x2++) {
-      h += '<p><b>补充 · ' + esc(extras[x2].title) + '：</b>' + esc(extras[x2].steps.join('；')) + '</p>';
+      h += '<p><b>补充 · ' + esc(extras[x2].title) + '：</b>' + md(extras[x2].steps.join('；')) + '</p>';
     }
     if (tips.length) {
       h += '<p><b>本题特征提示：</b></p><ul>';
-      for (var t = 0; t < tips.length; t++) h += '<li>' + esc(tips[t]) + '</li>';
+      for (var t = 0; t < tips.length; t++) h += '<li>' + md(tips[t]) + '</li>';
       h += '</ul>';
     }
-    h += '<p class="guide-pit">⚠ ' + esc(main.pit) + '</p>' +
+    h += '<p class="guide-pit">⚠ ' + md(main.pit) + '</p>' +
       '<p><b>自检清单：</b>① 手算样例并逐行核对输出；② 测 n=1、全 0、全相同、极值与重边/空串；③ 点「样例测试」，WA 时先打印中间状态定位出错步骤；④ 仍不通再对照站外题解思路，别直接抄代码。</p>' +
       '<p class="guide-foot-inline">这一级仍不提供可提交源码。真正把题 AC 掉，才能拿回 ' + r.reward + ' 小白币并练出能力。</p></div>';
     return h;

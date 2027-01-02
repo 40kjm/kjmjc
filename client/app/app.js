@@ -13,7 +13,7 @@
   var chatName = '', chatLastId = 0, chatTimer = null, chatES = null, unread = 0;
   var me = null;                    // 我的资料（币/好友码/装扮）
   var profileNamed = false;         // 云端是否已确认昵称（以服务端为准，重装不丢）
-  var APP_VER = 'V12.4.0';          // 客户端本地版本，用于自动更新比对
+  var APP_VER = 'V12.5.0';          // 客户端本地版本，用于自动更新比对
   var deviceId = '';                // 本机持久设备凭证（服务端身份隔离，同网不串号）
   function devParam() { return deviceId ? '&device=' + enc(deviceId) : ''; }
   var catalog = [], myFriends = [], pmWith = null, pmLastId = 0, pmTimer = null;
@@ -314,6 +314,12 @@
     });
   }
 
+  // 所有题面统一走 Markdown + LaTeX 渲染器（支持标题/加粗/代码/表格/列表/公式）
+  function fmtMathHtml(raw) {
+    return window.KjmMarkdown
+      ? window.KjmMarkdown.render(raw)
+      : esc(raw == null ? '' : String(raw));
+  }
   var probGuideInfo = null, probStatementHtml = '';
   function showProbStatement() {
     $('probInfo').innerHTML = probStatementHtml +
@@ -359,15 +365,15 @@
     var info = '【' + (p.title || '') + '】 ' + (p.dif || '') + '\n' +
                '题号：' + (p.id || '') + '\n' +
                '地址：' + (p.url || '') + '\n\n题目详情加载中...';
-    probStatementHtml = esc(info);
+    probStatementHtml = fmtMathHtml(info);
     showProbStatement();
     if (p.ai || p.gesp) {
-      probStatementHtml = esc('【' + (p.title || '') + '】 ' + (p.dif || '') + '\n\n' + (p.desc || ''));
+      probStatementHtml = fmtMathHtml('【' + (p.title || '') + '】 ' + (p.dif || '') + '\n\n' + (p.desc || ''));
       showProbStatement();
       return;
     }
     call('getStatement', { pid: p.id }, function (s) {
-      if (!s.ok) { probStatementHtml = esc(info + '\n（题面加载失败，可点下方解题指导里的「洛谷题面」查看）'); showProbStatement(); return; }
+      if (!s.ok) { probStatementHtml = fmtMathHtml(info + '\n（题面加载失败，可点下方解题指导里的「洛谷题面」查看）'); showProbStatement(); return; }
       var t = '【' + (p.title || '') + '】 ' + (p.dif || '') + '　' + (p.url || '') + '\n\n';
       if (s.desc) t += '【题面】\n' + s.desc + '\n\n';
       if (s.input) t += '【输入】\n' + s.input + '\n\n';
@@ -378,7 +384,7 @@
           t += '样例 ' + (k + 1) + '\n输入:\n' + s.samples[k][0] + '\n输出:\n' + s.samples[k][1] + '\n';
         }
       }
-      probStatementHtml = esc(t);
+      probStatementHtml = fmtMathHtml(t);
       showProbStatement();
     });
   }
@@ -445,19 +451,22 @@
       this.loading = true;
       var self = this;
       fetch('exams.json').then(function (r) { return r.json(); }).then(function (d) {
+        // 三个集合各自保持原始顺序：原真题 → AI 模拟题 → GESP 题库，不混排、不重排
+        for (var z = 0; z < d.exams.length; z++) d.exams[z].set = 'orig';
         apiGet('/api/ai/bank', function (ad) {
           var ids = {};
           for (var z = 0; z < d.exams.length; z++) ids[d.exams[z].id] = 1;
           if (ad && ad.ok && ad.problems) {
             for (var k = 0; k < ad.problems.length; k++) {
-              var q = Object.assign({ cat: 'AI模拟', yr: 0 }, ad.problems[k]);
+              var q = Object.assign({ cat: 'AI模拟', yr: 0, set: 'ai' }, ad.problems[k]);
               if (!ids[q.id]) { d.exams.push(q); ids[q.id] = 1; }
             }
           }
           apiGet('/api/gesp/list', function (gd) {
+            if (gd && gd.ok) self.chapters = gd.chapters || [];
             if (gd && gd.ok && gd.problems) {
               for (var m = 0; m < gd.problems.length; m++) {
-                var gp = Object.assign({ cat: 'GESP题库', yr: 0 }, gd.problems[m]);
+                var gp = Object.assign({ cat: 'GESP题库', yr: 0, set: 'gesp' }, gd.problems[m]);
                 if (!ids[gp.id]) { d.exams.push(gp); ids[gp.id] = 1; }
               }
             }
@@ -487,51 +496,88 @@
       $('exCat').onchange = function () { self.refreshLevels(); self.render(); };
       $('exYear').onchange = function () { self.refreshLevels(); self.render(); };
       $('exLevel').onchange = function () { self.render(); };
+      $('exChapter').onchange = function () { self.render(); };
       $('exKw').oninput = function () { self.render(); };
       $('exAiBtn').onclick = function () { self.aiPanel(); };
       $('exOpenCode').onclick = function () { if (self.sel) openExamProblem(self.sel); else note('先选一道真题', 'out-err'); };
     },
+    lvKeyOf: function (e) {
+      return (e.set === 'gesp' || e.cat === 'GESP题库') && e.levelId ? ('L' + e.levelId) : (e.lvl || '全国');
+    },
+    chapterTitleOf: function (cid) {
+      var cs = this.chapters || [];
+      for (var i = 0; i < cs.length; i++) if (cs[i].id === cid) return cs[i].title || '';
+      return '';
+    },
     refreshLevels: function () {
-      var cat = $('exCat').value, yr = $('exYear').value, lv = {}, sel = $('exLevel');
-      var prev = sel.value;
+      var cat = $('exCat').value, yr = $('exYear').value, lv = {}, ch = {}, sel = $('exLevel'), csel = $('exChapter');
+      var prev = sel.value, prevCh = csel.value, self = this;
       for (var i = 0; i < this.data.exams.length; i++) {
         var e = this.data.exams[i];
         if (cat !== 'ALL' && e.cat !== cat) continue;
         if (yr !== 'ALL' && String(e.yr) !== yr) continue;
-        lv[e.lvl || '全国'] = 1;
+        lv[self.lvKeyOf(e)] = 1;
+        if (e.chapterId) ch[e.chapterId] = 1;
       }
       sel.innerHTML = '<option value="ALL">全部级别</option>';
-      Object.keys(lv).sort().forEach(function (k) {
+      Object.keys(lv).sort(function (a, b) {
+        var na = /^L(\d+)$/.exec(a), nb = /^L(\d+)$/.exec(b);
+        if (na && nb) return Number(na[1]) - Number(nb[1]);
+        return a.localeCompare(b, 'zh');
+      }).forEach(function (k) {
         var o = document.createElement('option'); o.value = k; o.textContent = k; sel.appendChild(o);
       });
       if (lv[prev]) sel.value = prev;
+      csel.innerHTML = '<option value="ALL">全部章节</option>';
+      Object.keys(ch).sort(function (a, b) {
+        var ma = /^L(\d+)C(\d+)$/.exec(a), mb = /^L(\d+)C(\d+)$/.exec(b);
+        if (ma && mb) return (Number(ma[1]) - Number(mb[1])) || (Number(ma[2]) - Number(mb[2]));
+        return a.localeCompare(b);
+      }).forEach(function (k) {
+        var o = document.createElement('option'); o.value = k;
+        o.textContent = k + ' ' + (self.chapterTitleOf(k) || ''); csel.appendChild(o);
+      });
+      if (ch[prevCh]) csel.value = prevCh;
     },
     render: function () {
       if (!this.data) return;
       if (window.KjmGuide) window.KjmGuide.chapters = chapters;
       var cat = $('exCat').value, yr = $('exYear').value, lvl = $('exLevel').value;
+      var chr = $('exChapter').value, self = this;
       var kw = ($('exKw').value || '').trim().toLowerCase();
       var list = [];
       for (var i = 0; i < this.data.exams.length; i++) {
         var e = this.data.exams[i];
         if (cat !== 'ALL' && e.cat !== cat) continue;
         if (yr !== 'ALL' && String(e.yr) !== yr) continue;
-        if (lvl !== 'ALL' && (e.lvl || '全国') !== lvl) continue;
+        if (lvl !== 'ALL' && this.lvKeyOf(e) !== lvl) continue;
+        if (chr !== 'ALL' && e.chapterId !== chr) continue;
         if (kw) {
           var tn = tagNamesOf(e.tags).join(' ');
           if ((e.id + ' ' + e.title + ' ' + tn).toLowerCase().indexOf(kw) < 0) continue;
         }
         list.push(e);
       }
-      var shown = list.slice(0, 400);
+      var shown = list.slice(0, 800);
       $('exCount').textContent = '显示 ' + shown.length + ' / 匹配 ' + list.length + ' 题 · 收录 ' + this.data.exams.length + ' 题';
-      var box = $('examList'), html = '';
+      var box = $('examList'), html = '', lastGroup = '', lastCh = '';
+      var GNAME = { orig: '原真题库（原顺序）', ai: 'AI 模拟题（原顺序）', gesp: 'GESP 题库（原顺序）' };
       for (var j = 0; j < shown.length; j++) {
         var q = shown[j], tgs = tagNamesOf(q.tags).slice(0, 4);
+        var grp = q.set || (q.cat === 'GESP题库' ? 'gesp' : (q.cat === 'AI模拟' ? 'ai' : 'orig'));
+        if (cat === 'ALL' && grp !== lastGroup) {
+          lastGroup = grp; lastCh = '';
+          html += '<div class="ex-group">' + (GNAME[grp] || '题库') + '</div>';
+        }
+        if (grp === 'gesp' && q.chapterId && q.chapterId !== lastCh) {
+          lastCh = q.chapterId;
+          if (cat === 'GESP题库') html += '<div class="ex-group sub">' + esc(q.chapterId + ' · ' + (self.chapterTitleOf(q.chapterId) || '')) + '</div>';
+        }
         html += '<div class="exam-item' + (this.sel && this.sel.id === q.id ? ' on' : '') + '" data-id="' + esc(q.id) + '">' +
           '<div class="ex-top"><span class="ex-pid">' + esc(q.id) + '</span><span>' + esc(q.cat) + (q.yr ? ' ' + q.yr : '') +
           (q.mo && q.cat === 'GESP' ? '.' + String(q.mo).padStart(2, '0') : '') +
-          (q.lvl ? ' ' + esc(q.lvl) : '') + '</span><span class="spacer"></span><span>' + esc(window.KjmGuide.difName(q.dif)) + '</span></div>' +
+          (q.lvl ? ' ' + esc(q.lvl) : '') + (q.chapterId ? ' ' + esc(q.chapterId) : '') +
+          '</span><span class="spacer"></span><span>' + esc(window.KjmGuide.difName(q.dif)) + '</span></div>' +
           '<div class="ex-title">' + esc(window.KjmGuide.stripPrefix(q.title)) + '</div>' +
           (tgs.length ? '<div class="ex-tags">' + tgs.map(function (t) { return '<span>' + esc(t) + '</span>'; }).join('') + '</div>' : '') +
           '</div>';
@@ -554,6 +600,40 @@
       for (var i = 0; i < its.length; i++) its[i].classList.toggle('on', its[i].getAttribute('data-id') === rec.id);
       openExamProblem(rec, true);   // 直接装进中间 IDE + 题面，不用再点一次
       this.showGuide(rec);
+    },
+    // 等级闯关页入口：按等级/章节定位题库，优先载入第一道未做题直接做
+    gotoLevel: function (lv, chapterId) {
+      if (!this.data) this.init();
+      $('exCat').value = 'GESP题库'; $('exYear').value = 'ALL';
+      $('exLevel').value = lv ? ('L' + lv) : 'ALL';
+      $('exChapter').value = chapterId || 'ALL'; $('exKw').value = '';
+      this.refreshLevels();
+      this.sel = null;
+      this.render();
+      switchPage('exams');
+      var its = $('examList').querySelectorAll('.exam-item'), pick = '';
+      for (var i = 0; i < its.length; i++) {
+        var pid = its[i].getAttribute('data-id');
+        if (!doneKeys['0|' + pid]) { pick = pid; break; }
+      }
+      if (!pick && its.length) pick = its[0].getAttribute('data-id');
+      for (var k = 0; k < its.length; k++) {
+        if (its[k].getAttribute('data-id') === pick) { its[k].click(); break; }
+      }
+    },
+    gotoProblem: function (pid) {
+      if (!this.data) this.init();
+      $('exCat').value = 'ALL'; $('exYear').value = 'ALL'; $('exLevel').value = 'ALL';
+      $('exChapter').value = 'ALL'; $('exKw').value = String(pid || '');
+      this.refreshLevels();
+      this.sel = null;
+      this.render();
+      switchPage('exams');
+      var its = $('examList').querySelectorAll('.exam-item');
+      for (var i = 0; i < its.length; i++) {
+        if (its[i].getAttribute('data-id') === String(pid)) { its[i].click(); return true; }
+      }
+      return false;
     },
     showGuide: function (rec) {
       var tip = rec.ai ? '（AI 题：出题扣币 · 样例全通过加 3 倍币）'
@@ -656,18 +736,128 @@
         for (var i = 0; i < self.data.exams.length; i++) ids[self.data.exams[i].id] = 1;
         var added = [];
         for (var k = 0; k < d.problems.length; k++) {
-          var q = Object.assign({ cat: 'AI模拟', yr: 0 }, d.problems[k]);
+          var q = Object.assign({ cat: 'AI模拟', yr: 0, set: 'ai' }, d.problems[k]);
           if (ids[q.id]) continue;
-          self.data.exams.unshift(q); ids[q.id] = 1; added.push(q);
+          // 追加在 AI 集合末尾，不打乱原真题与 AI 精编题的原始顺序
+          var pos = -1;
+          for (var p = self.data.exams.length - 1; p >= 0; p--) {
+            if (self.data.exams[p].set === 'ai') { pos = p; break; }
+          }
+          if (pos >= 0) self.data.exams.splice(pos + 1, 0, q);
+          else self.data.exams.push(q);
+          ids[q.id] = 1; added.push(q);
         }
-        $('exCat').value = 'AI模拟'; $('exYear').value = 'ALL'; $('exLevel').value = 'ALL'; $('exKw').value = '';
+        $('exCat').value = 'AI模拟'; $('exYear').value = 'ALL'; $('exLevel').value = 'ALL';
+        $('exChapter').value = 'ALL'; $('exKw').value = '';
         self.refreshLevels(); self.sel = null; self.render();
-        if (added.length) self.select(added[0]);
+        if (added.length) self.select(added[added.length - 1]);
         if (msg) msg.textContent = '已生成 ' + added.length + ' 道新题并载入中间 IDE；扣 ' + (d.cost || 0) +
           ' 币，样例全通过可得 +' + (d.reward || reward) + ' 币';
       });
     }
   };
+
+  /* ---- 等级闯关地图：L1~L8 + 章节进度 + 等级考核，直接跳题库做题 ---- */
+  window.KjmLevel = {
+    state: null, loading: false,
+    load: function () {
+      if (this.loading) return;
+      var self = this;
+      this.loading = true;
+      apiGet('/api/level/state?name=' + enc(myName()), function (d) {
+        self.loading = false;
+        if (!d || !d.ok) {
+          var box = $('levelMap');
+          if (box) box.innerHTML = '<div class="ex-empty">等级进度加载失败，请点「刷新进度」重试</div>';
+          return;
+        }
+        self.state = d;
+        self.render();
+      });
+    },
+    render: function () {
+      var d = this.state, self = this, box = $('levelMap');
+      if (!d || !box) return;
+      $('lvSummary').textContent = '当前 L' + d.currentLevel + ' · 已通过 ' + d.passedCount + '/8 级考核';
+      var html = '';
+      for (var i = 0; i < d.levels.length; i++) {
+        var L = d.levels[i];
+        var pct = L.total ? Math.round(L.done * 100 / L.total) : 0;
+        var cls = 'lv-card' + (!L.unlocked ? ' locked' : (L.examPassed ? ' passed' : (L.id === d.currentLevel ? ' current' : '')));
+        var badge = L.examPassed ? '已通过考核' : (!L.unlocked ? '未解锁 · ' + L.unlockRule : (L.id === d.currentLevel ? '当前等级' : '已解锁'));
+        html += '<div class="' + cls + '"><div class="lv-card-head">' +
+          '<div class="lv-no">L' + L.id + '</div>' +
+          '<div class="lv-info"><b>' + esc(L.name || '') + '</b><span class="lv-tag">' + esc(L.tag || '') + '</span></div>' +
+          '<div class="lv-stat"><b>' + L.done + '/' + L.total + '</b><span>' + pct + '%</span><span class="lv-badge">' + esc(badge) + '</span></div>' +
+          '</div><div class="lv-bar"><i style="width:' + pct + '%"></i></div>';
+        html += '<div class="lv-chs">';
+        for (var j = 0; j < L.chapters.length; j++) {
+          var c = L.chapters[j];
+          var cp = c.total ? Math.round(c.done * 100 / c.total) : 0;
+          html += '<button class="lv-ch' + (c.done > 0 ? ' doing' : '') + '" data-lv="' + L.id + '" data-ch="' + esc(c.id) + '" title="' + esc(c.theme || '') + '">' +
+            '<span class="lv-ch-id">' + esc(c.id) + '</span><b>' + esc(c.title || '') + '</b>' +
+            '<span class="lv-ch-prog">' + c.done + '/' + c.total + '</span>' +
+            '<i style="width:' + cp + '%"></i></button>';
+        }
+        html += '</div>';
+        var examHtml = '';
+        if (L.exam) {
+          var ex = L.exam, pbtns = '', okList = ex.donePids || [];
+          for (var k = 0; k < ex.pids.length; k++) {
+            var pid = ex.pids[k];
+            pbtns += '<button class="lv-ex-pid' + (okList.indexOf(pid) >= 0 ? ' ok' : '') + '" data-pid="' + esc(pid) + '">' + esc(pid) + '</button>';
+          }
+          examHtml = '<div class="lv-exam"><span>考核题 ' + ex.doneCount + '/' + ex.pids.length + '：' + pbtns + '</span>' +
+            '<button class="lv-ex-submit" data-submit="' + L.id + '"' + (ex.canSubmit ? '' : ' disabled') + '>提交考核（+' + L.reward + ' 币）</button></div>';
+        } else if (!L.examPassed && L.unlocked && L.canExam) {
+          examHtml = '<div class="lv-exam"><span>本级已完成 ' + L.done + ' 题，可领取 3 题等级考核卷</span>' +
+            '<button class="lv-ex-start" data-exam="' + L.id + '">领取等级考核（通过 +' + L.reward + ' 币）</button></div>';
+        } else if (!L.examPassed && L.unlocked) {
+          examHtml = '<div class="lv-exam muted">完成本级至少 3 题后可领取等级考核</div>';
+        }
+        html += examHtml + '</div>';
+      }
+      box.innerHTML = html;
+      var chs = box.querySelectorAll('.lv-ch');
+      for (var m = 0; m < chs.length; m++) {
+        chs[m].onclick = function () {
+          if (window.KjmExamBank) window.KjmExamBank.gotoLevel(Number(this.getAttribute('data-lv')), this.getAttribute('data-ch'));
+        };
+      }
+      var starts = box.querySelectorAll('[data-exam]');
+      for (var m = 0; m < starts.length; m++) {
+        starts[m].onclick = function () { self.startExam(Number(this.getAttribute('data-exam'))); };
+      }
+      var subs = box.querySelectorAll('[data-submit]');
+      for (var m = 0; m < subs.length; m++) {
+        subs[m].onclick = function () { self.submitExam(Number(this.getAttribute('data-submit'))); };
+      }
+      var pids = box.querySelectorAll('.lv-ex-pid');
+      for (var m = 0; m < pids.length; m++) {
+        pids[m].onclick = function () {
+          if (window.KjmExamBank) window.KjmExamBank.gotoProblem(this.getAttribute('data-pid'));
+        };
+      }
+    },
+    startExam: function (lv) {
+      var self = this;
+      apiPost('/api/level/exam?name=' + enc(myName()), { level: lv }, function (d) {
+        if (!d || !d.ok) { note('领取考核失败：' + ((d && d.error) || '服务端未响应'), 'out-err'); return; }
+        note('L' + lv + ' 考核卷已生成，点题号直接做题', 'out-ok');
+        self.load();
+      });
+    },
+    submitExam: function (lv) {
+      var self = this;
+      apiPost('/api/level/pass?name=' + enc(myName()), { level: lv }, function (d) {
+        if (!d || !d.ok) { note('考核未通过：' + ((d && d.error) || '还有题没做对'), 'out-err'); self.load(); return; }
+        note(d.message + '，+' + d.gain + ' 小白币', 'out-ok');
+        refreshMe();
+        self.load();
+      });
+    }
+  };
+  if ($('lvRefresh')) $('lvRefresh').onclick = function () { window.KjmLevel.load(); };
 
   function defaultCode() {
     return '#include <bits/stdc++.h>\nusing namespace std;\n\nint main(){\n    \n    return 0;\n}\n';
@@ -2094,7 +2284,7 @@
     if (which === 'chat') { unread = 0; $('chatDot').classList.add('hidden'); chatPoll(); loadGroups(); }
     if (which === 'shop') { shopView('shop'); refreshMe(); loadShop(); loadVip(); }
     if (which === 'social') { refreshMe(); loadFriends(); syncProfileName(); }
-    if (which === 'exam') { showExamHome(); }
+    if (which === 'exam' && window.KjmLevel) { window.KjmLevel.load(); }
     if (which === 'exams' && window.KjmExamBank) window.KjmExamBank.init();
   }
   function switchBottom(which) { switchPage(which); }
@@ -2264,8 +2454,8 @@
       refreshMe();
     });
   };
-  $('examBack1').onclick = function () { showExamHome(); };
-  $('examBack2').onclick = function () { showExamHome(); };
+  if ($('examBack1')) $('examBack1').onclick = function () { showExamHome(); };
+  if ($('examBack2')) $('examBack2').onclick = function () { showExamHome(); };
 
   /* ---- 测试中心：分类 + 卡片（分级 / 真题 / 自建）---- */
   var examListData = null, examCat = 'all';

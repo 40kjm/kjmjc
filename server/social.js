@@ -217,6 +217,8 @@ function blankRec(uid, name) {
     guidePaid: {},
     guideSpent: 0,
     aiSpent: 0,
+    levelPassed: {},
+    levelExam: {},
     checkin: '',
   };
 }
@@ -256,6 +258,8 @@ function readRec(name) {
       guidePaid,
       guideSpent: Math.max(0, Number(r.guideSpent) || 0),
       aiSpent: Math.max(0, Number(r.aiSpent) || 0),
+      levelPassed: r.levelPassed && typeof r.levelPassed === 'object' && !Array.isArray(r.levelPassed) ? r.levelPassed : {},
+      levelExam: r.levelExam && typeof r.levelExam === 'object' && !Array.isArray(r.levelExam) ? r.levelExam : {},
       checkin: String(r.checkin || ''),
     };
   } catch (e) {
@@ -517,6 +521,62 @@ function earnProgress(name, addedRead, addedDone, difMap, aiSet) {
   }
   if (gain) { r.coins += gain; writeRec(r); }
   return gain;
+}
+
+/* ---------- GESP 等级闯关（借鉴登神长阶：8 级 + 章节进度 + 等级考核） ----------
+ * 独立落盘 level_state.json：progress 的 writeRecord 只写 u_*.json，
+ * 若把考核卷塞进用户档案会被 progress 覆盖丢失。 */
+const LEVEL_BONUS = { 1: 30, 2: 40, 3: 60, 4: 80, 5: 110, 6: 140, 7: 180, 8: 240 };
+const LEVEL_FILE = path.join(DATA_DIR, 'level_state.json');
+function levelBonus(lv) { return LEVEL_BONUS[Math.max(1, Math.min(8, Math.round(Number(lv) || 1)))] || 30; }
+function readLevelState() {
+  try { const d = JSON.parse(fs.readFileSync(LEVEL_FILE, 'utf8')); return d && typeof d === 'object' ? d : {}; }
+  catch (e) { return {}; }
+}
+function writeLevelState(d) {
+  const tmp = LEVEL_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(d, null, 1), 'utf8');
+  fs.renameSync(tmp, LEVEL_FILE);
+}
+function levelRec(name, create) {
+  const d = readLevelState(), k = uidOfName(name);
+  if (!d[k] && create) { d[k] = { passed: {}, exam: {} }; writeLevelState(d); }
+  return d[k] || { passed: {}, exam: {} };
+}
+function levelPassedOf(name) {
+  const r = levelRec(name, false);
+  return r.passed && typeof r.passed === 'object' ? r.passed : {};
+}
+// 同一级固定一套 3 题考核卷，完成前不换题；通过后清除
+function levelExamStart(name, lv, pids) {
+  const d = readLevelState(), k = uidOfName(name);
+  const rec = d[k] || (d[k] = { passed: {}, exam: {} });
+  if (!rec.exam || typeof rec.exam !== 'object') rec.exam = {};
+  const lk = String(lv);
+  if (!Array.isArray(rec.exam[lk]) || !rec.exam[lk].length) {
+    rec.exam[lk] = (pids || []).slice(0, 3);
+    writeLevelState(d);
+  }
+  return rec.exam[lk].slice();
+}
+function levelExamOf(name, lv) {
+  const r = levelRec(name, false);
+  const list = r.exam && r.exam[String(lv)];
+  return Array.isArray(list) ? list.slice() : [];
+}
+function levelExamSubmit(name, lv, reward) {
+  const d = readLevelState(), k = uidOfName(name);
+  const rec = d[k] || (d[k] = { passed: {}, exam: {} });
+  if (!rec.passed || typeof rec.passed !== 'object') rec.passed = {};
+  const lk = String(lv);
+  const first = !rec.passed[lk];
+  const gain = first ? Math.max(0, Number(reward) || 0) : 0;
+  rec.passed[lk] = true;
+  if (rec.exam) delete rec.exam[lk];
+  writeLevelState(d);
+  const r = touch(name);
+  if (gain) { r.coins += gain; writeRec(r); }
+  return { ok: true, passed: true, gain, coins: r.coins };
 }
 
 // 每天首次打开 +20
@@ -1551,8 +1611,9 @@ function adminDelOwned(uid, itemId) {
 module.exports = {
   CATALOG, RULE, DIF_TABLE, difLevel, difInfo, guideCost, guideRule, guideState, unlockGuide,
   aiGenCost, aiReward, chargeCoins, refundCoins,
+  levelBonus, levelPassedOf, levelExamStart, levelExamOf, levelExamSubmit,
   cleanName, uidOf, uidOfIp, ipName, setIpName, isNamed, cloudSetName, codeOf, ensureCode,
-  earnProgress, dailyCheckin, earnChat,
+  earnProgress, dailyCheckin, earnChat, touch,
   profile, addFriend, friendList, removeFriend, searchUsers,
   sendPm, listPm, pmInbox, transfer,
   shopList, buy, equip, syncGoldOwned, allCatalog, adminAddGoods, adminListGoods, adminDelGoods, isGoldIp, readGoldIps,

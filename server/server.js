@@ -125,7 +125,7 @@ const FAVICON_FILE = path.join(__dirname, 'public', 'favicon.jpg');
 const CLIENT_FILE = path.join(__dirname, 'public', 'kjm.exe');
 const DESKTOP_FILE = path.join(__dirname, 'public', 'kjm-ide.zip');
 const SETUP_FILE = path.join(__dirname, 'public', 'kjm-setup.exe');
-const DESKTOP_VER = process.env.DESKTOP_VER || 'V12.4.0';
+const DESKTOP_VER = process.env.DESKTOP_VER || 'V12.5.0';
 const CLIENT_VER = process.env.CLIENT_VER || 'V8.4.1';
 let FAVICON_BUF = null;
 try {
@@ -343,8 +343,10 @@ const GESP_FILE = path.join(__dirname, 'content', 'gesp_bank.json');
 let GESP_BANK = {};
 let GESP_LIST = [];
 let GESP_CHAPTERS = [];
+let GESP_LEVELS = [];
 try {
   const gb = JSON.parse(fs.readFileSync(GESP_FILE, 'utf8'));
+  GESP_LEVELS = gb.levels || [];
   GESP_CHAPTERS = gb.chapters || [];
   GESP_LIST = (gb.problems || []).map((q) => ({
     id: q.id, title: q.title, cat: 'GESP题库', levelId: q.levelId, chapterId: q.chapterId,
@@ -372,18 +374,51 @@ function aiRateLimit(ip) {
   arr.push(now); AI_HITS.set(ip, arr);
   return true;
 }
+// 统一清洗题面里的 LaTeX 行内公式（$8$、$x_i$、$\le$ 等），服务端直接下发可读文本
+function cleanMath(s) {
+  if (typeof s !== 'string' || s.indexOf('$') < 0) return s;
+  function tex(x) {
+    return x.replace(/\\text\{([^{}]*)\}/g, '$1')
+      .replace(/\\mathrm\{([^{}]*)\}/g, '$1')
+      .replace(/\\(?:d?frac)\{([^{}]*)\}\{([^{}]*)\}/g, '($1)/($2)')
+      .replace(/\\sqrt\{([^{}]*)\}/g, '√($1)')
+      .replace(/\\sum/g, '∑').replace(/\\prod/g, '∏')
+      .replace(/\\begin\{array\}\{[^}]*\}/g, '').replace(/\\end\{array\}/g, '')
+      .replace(/\\hline/g, '')
+      .replace(/\\xrightarrow\{([^{}]*)\}/g, ' → $1 ')
+      .replace(/\\(?:le|leq)/g, '≤').replace(/\\(?:ge|geq)/g, '≥')
+      .replace(/\\times/g, '×').replace(/\\div/g, '÷')
+      .replace(/\\cdots/g, '⋯').replace(/\\ldots/g, '…')
+      .replace(/\\neq/g, '≠').replace(/\\approx/g, '≈').replace(/\\infty/g, '∞')
+      .replace(/\\(?:to|rightarrow|Rightarrow)/g, '→')
+      .replace(/\\(?:left|right|displaystyle|big|Big)/g, '')
+      .replace(/\\(?:,|;|!|:)/g, ' ')
+      .replace(/\\\\/g, '\n')
+      .replace(/\\&/g, '&')
+      .replace(/_\{([^{}]+)\}/g, '$1').replace(/\^\{([^{}]+)\}/g, '$1')
+      .replace(/_([A-Za-z0-9]|\{[^{}]*\})/g, (_, a) => a.replace(/[{}]/g, ''))
+      .replace(/\^([A-Za-z0-9]|\{[^{}]*\})/g, (_, a) => a.replace(/[{}]/g, ''))
+      .replace(/\\([A-Za-z]+)/g, '$1').trim();
+  }
+  const looksMath = (a) => {
+    const t = String(a || '').trim();
+    return !!t && t.length <= 60 && !/[，。；：、！？（）【】]/.test(t) && !/[\u4e00-\u9fa5]{3,}/.test(t);
+  };
+  return s.replace(/\$\$([\s\S]+?)\$\$/g, (_, a) => tex(a))
+    .replace(/(^|[^\\A-Za-z0-9])\$([^$\n]+?)\$(?!\d)/g, (all, pre, a) => looksMath(a) ? pre + tex(a) : all);
+}
 function aiAsStatement(q) {
   return {
     ok: true, pid: q.id, title: q.title, dif: q.dif, samples: q.samples || [],
-    desc: (q.desc || '') + '\n\n【输入格式】' + (q.inputSpec || '') + '\n【输出格式】' + (q.outputSpec || ''),
-    input: '', output: '', hint: q.hint || '', guide: q.guide || [], ai: true, url: ''
+    desc: cleanMath((q.desc || '') + '\n\n【输入格式】' + (q.inputSpec || '') + '\n【输出格式】' + (q.outputSpec || '')),
+    input: '', output: '', hint: cleanMath(q.hint || ''), guide: q.guide || [], ai: true, url: ''
   };
 }
 function gespAsStatement(q) {
-  const hint = q.hint || '';
+  const hint = cleanMath(q.hint || '');
   return {
     ok: true, pid: q.id, title: q.title, dif: q.dif, samples: q.samples || [],
-    desc: q.desc || '', input: '', output: '', hint,
+    desc: cleanMath(q.desc || ''), input: '', output: '', hint,
     guide: [
       hint || '先读懂输入格式与输出要求，找出题目给的量与要算的量。',
       '把处理过程拆成读入 → 核心计算/模拟 → 输出三步，先确定每一步需要哪些变量。',
@@ -1423,6 +1458,17 @@ const CHANGELOG = [
     group: '客户端（c++教程）',
     list: [
       {
+        ver: 'V12.5.0',
+        date: '2027-01-02',
+        name: '等级闯关系统 / 题库按集合原序排列 / 测试页改为题库入口',
+        items: [
+          '「测试」页改为等级闯关地图：L1~L8 八级 + 57 个章节进度，点章节或等级直接进入题库对应题目做题，不再跳转旧测试答题界面',
+          '题库按原集合顺序分组排列：原真题、AI 模拟题、GESP 题库各自保持原始顺序，新增 AI 题追加到本集合末尾，列表加集合与章节分组标题，不再混排',
+          '等级考核：本级完成至少 3 题后领取 3 题考核卷，样例全通过提交即可升级并解锁下一级（30~240 币奖励，作者设备全解锁）',
+          '所有题面、教程文章与解题引导统一接入离线 Markdown 渲染器（标题、加粗、斜体、行内/块代码、列表、表格、引用、链接与 LaTeX 行内公式），服务端同步清洗题面公式；$8$ 等源码符号不再裸露，密码中的真实 $ 字符保留',
+        ],
+      },
+      {
         ver: 'V12.4.0',
         date: '2027-01-02',
         name: '服务端导入 GESP 题库 / AI 出题与正常题同规则计币',
@@ -2192,6 +2238,14 @@ const CHANGELOG = [
   {
     group: '服务端（托管后端）',
     list: [
+      {
+        ver: 'V3.13.0',
+        date: '2027-01-02',
+        name: 'GESP 等级闯关接口',
+        items: [
+          '新增 /api/level/state、/api/level/exam、/api/level/pass：按用户做题进度统计 8 级与 57 章完成度，考核卷按章节均匀抽题并持久化，通过后发放等级奖励并解锁下一级',
+        ],
+      },
       {
         ver: 'V3.12.0',
         date: '2027-01-02',
@@ -3852,7 +3906,8 @@ const server = http.createServer(async (req, res) => {
       });
     }
     if (req.method === 'GET' && p === '/api/ai/bank') {
-      return sendJson(res, 200, { ok: true, problems: AI_BANK_LIST });
+      // 精编 16 题在前、已生成题按生成顺序追加，保持集合原始顺序
+      return sendJson(res, 200, { ok: true, problems: AI_BANK_LIST.concat(AI_GEN_LIST || []) });
     }
     if (req.method === 'POST' && p === '/api/ai/generate') {
       const buf = await readBody(req);
@@ -3897,6 +3952,131 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, gespAsStatement(gq));
     }
 
+    // 等级闯关系统：借鉴「登神长阶」的 8 级 + 章节进度 + 等级考核解锁
+    function levelIdentity(rq, extraName) {
+      const ip = clientIp(rq);
+      const nm = social.ipName(ip, cleanName(extraName || rq.headers['x-name'] || ''));
+      return { ip, name: nm, free: social.isGold(ip, nm) };
+    }
+    function levelDoneSet(name, ip) {
+      // profile() 的 done 是数量，必须用原始档案记录（含 0|pid 与 earned.problems）
+      const rec = social.touch(name);
+      const s = new Set();
+      const push = (k) => {
+        const t = String(k || '');
+        if (!t) return;
+        s.add(t);
+        const i = t.lastIndexOf('|');
+        if (i >= 0) s.add(t.slice(i + 1));
+      };
+      for (const k of (rec.earned && rec.earned.problems) || []) push(k);
+      for (const k of rec.done || []) push(k);
+      return s;
+    }
+    function levelStats(done) {
+      const st = {};
+      for (const q of GESP_LIST || []) {
+        const cid = String(q.chapterId || '');
+        if (!cid) continue;
+        if (!st[cid]) st[cid] = { total: 0, done: 0 };
+        st[cid].total++;
+        if (done.has(String(q.id))) st[cid].done++;
+      }
+      return st;
+    }
+    if (req.method === 'GET' && p === '/api/level/state') {
+      const id = levelIdentity(req, url.searchParams.get('name') || '');
+      const passed = social.levelPassedOf(id.name);
+      const done = levelDoneSet(id.name, id.ip);
+      const st = levelStats(done);
+      let current = 1;
+      const levels = (GESP_LEVELS.length ? GESP_LEVELS : Array.from({ length: 8 }, (_, i) => ({
+        id: i + 1, name: 'GESP ' + (i + 1) + ' 级', tag: '', desc: ''
+      }))).map((L) => {
+        const unlocked = id.free || L.id === 1 || !!passed[String(L.id - 1)];
+        const examPassed = !!passed[String(L.id)];
+        if (unlocked) current = Math.max(current, L.id);
+        const chs = (GESP_CHAPTERS || []).filter((c) => c.levelId === L.id).map((c) => {
+          const s = st[c.id] || { total: 0, done: 0 };
+          return Object.assign({}, c, { total: s.total, done: s.done });
+        });
+        const total = chs.reduce((a, c) => a + c.total, 0);
+        const doneCnt = chs.reduce((a, c) => a + c.done, 0);
+        const ex = social.levelExamOf(id.name, L.id);
+        const exDone = ex.filter((pid) => done.has(pid)).length;
+        return {
+          id: L.id, name: L.name, tag: L.tag, desc: L.desc,
+          unlocked, examPassed, locked: !unlocked,
+          unlockRule: unlocked ? '' : ('通过 L' + (L.id - 1) + ' 等级考核后解锁'),
+          chapters: chs, total, done: doneCnt,
+          reward: social.levelBonus(L.id),
+          canExam: unlocked && !examPassed && doneCnt >= 3,
+          exam: ex.length ? { pids: ex, doneCount: exDone, donePids: ex.filter((pid) => done.has(pid)), canSubmit: exDone === ex.length } : null
+        };
+      });
+      return sendJson(res, 200, {
+        ok: true, levels, currentLevel: current, free: id.free,
+        passedCount: Object.keys(passed).filter((k) => passed[k]).length
+      });
+    }
+    if (req.method === 'POST' && p === '/api/level/exam') {
+      const buf = await readBody(req);
+      let j = {}; try { j = JSON.parse(buf.toString('utf8')); } catch (e) {}
+      const id = levelIdentity(req, j.name || '');
+      const lv = Math.max(1, Math.min(8, Math.round(Number(j.level) || 1)));
+      const passed = social.levelPassedOf(id.name);
+      if (!id.free && lv > 1 && !passed[String(lv - 1)]) {
+        return sendJson(res, 200, { ok: false, error: '先通过 L' + (lv - 1) + ' 等级考核' });
+      }
+      const done = levelDoneSet(id.name, id.ip);
+      const pool = (GESP_LIST || []).filter((q) => q.levelId === lv).map((q) => String(q.id));
+      if (pool.length < 3) return sendJson(res, 200, { ok: false, error: '本级题量不足，无法生成考核' });
+      // 按章节均匀抽 3 题，避免三题全集中在同一章
+      const byCh = {};
+      for (const q of GESP_LIST || []) {
+        if (q.levelId !== lv) continue;
+        (byCh[String(q.chapterId || '')] = byCh[String(q.chapterId || '')] || []).push(String(q.id));
+      }
+      const chKeys = Object.keys(byCh).filter((k) => byCh[k].length > 0);
+      const pick = [];
+      for (let i = 0; i < 3 && chKeys.length; i++) {
+        const k = chKeys[Math.floor(i * chKeys.length / 3)];
+        const arr = byCh[k].filter((x) => pick.indexOf(x) < 0);
+        if (arr.length) pick.push(arr[0]);
+      }
+      for (let i = 0; pick.length < 3 && i < pool.length; i++) {
+        if (pick.indexOf(pool[i]) < 0) pick.push(pool[i]);
+      }
+      const pids = social.levelExamStart(id.name, lv, pick.slice(0, 3));
+      const exDone = pids.filter((pid) => done.has(pid)).length;
+      return sendJson(res, 200, {
+        ok: true, level: lv, pids, doneCount: exDone, canSubmit: exDone === pids.length,
+        reward: social.levelBonus(lv), free: id.free
+      });
+    }
+    if (req.method === 'POST' && p === '/api/level/pass') {
+      const buf = await readBody(req);
+      let j = {}; try { j = JSON.parse(buf.toString('utf8')); } catch (e) {}
+      const id = levelIdentity(req, j.name || '');
+      const lv = Math.max(1, Math.min(8, Math.round(Number(j.level) || 1)));
+      const pids = social.levelExamOf(id.name, lv);
+      if (!pids.length) return sendJson(res, 200, { ok: false, error: '请先领取本级考核题' });
+      const done = levelDoneSet(id.name, id.ip);
+      const miss = pids.filter((pid) => !done.has(pid));
+      if (miss.length) {
+        return sendJson(res, 200, {
+          ok: false, error: '还有 ' + miss.length + ' 道考核题未做对', missing: miss,
+          doneCount: pids.length - miss.length, total: pids.length
+        });
+      }
+      const r = social.levelExamSubmit(id.name, lv, id.free ? 0 : social.levelBonus(lv));
+      return sendJson(res, 200, {
+        ok: true, passed: true, level: lv, gain: r.gain, coins: r.coins,
+        nextLevel: lv < 8 ? lv + 1 : 0,
+        message: lv < 8 ? ('通过 L' + lv + ' 等级考核，L' + (lv + 1) + ' 已解锁') : '恭喜通过全部 8 级考核'
+      });
+    }
+
     // 题面代理：桌面应用不用自己访问洛谷，由服务器抓题面与样例
     if (req.method === 'GET' && p === '/api/problem') {
       const pid = String(url.searchParams.get('pid') || '').trim();
@@ -3920,10 +4100,10 @@ const server = http.createServer(async (req, res) => {
           title: prob.name || '',
           dif: prob.difficulty || 0,
           samples: prob.samples || [],
-          desc: content.description || '',
-          input: content.input || '',
-          output: content.output || '',
-          hint: content.hint || '',
+          desc: cleanMath(content.description || ''),
+          input: cleanMath(content.input || ''),
+          output: cleanMath(content.output || ''),
+          hint: cleanMath(content.hint || ''),
           url: 'https://www.luogu.com.cn/problem/' + pid,
         });
       } catch (e) {

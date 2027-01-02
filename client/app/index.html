@@ -6,7 +6,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <title>kjm IDE</title>
-<link rel="stylesheet" href="style.css?v=V12400">
+<link rel="stylesheet" href="style.css?v=V12500">
 </head>
 <body>
 <div id="app">
@@ -80,39 +80,17 @@
           </div>
         </div>
 
-        <!-- 测试中心页 -->
+        <!-- 测试页：GESP 等级闯关地图（题库入口，点章节直接做题） -->
         <div id="pageExam" class="page hidden">
-          <!-- 首页：分类 + 测试卡片 -->
-          <div id="examHome" class="exam-home">
-            <div class="exam-home-head">
-              <h2>测试中心</h2>
-              <p class="muted">选择一份测试开始，分级闯关逐级解锁，真题与自建测试随时可做</p>
+          <div class="lv-head">
+            <div>
+              <h2>GESP 等级闯关 · 题库入口</h2>
+              <p class="muted">L1→L8 逐级推进，点章节直接进入题库做题；本级完成 3 题可领取等级考核，通过后解锁下一级</p>
             </div>
-            <div id="examCats" class="exam-cats"></div>
-            <div id="examCards" class="exam-cards"></div>
+            <span id="lvSummary" class="muted"></span>
+            <button id="lvRefresh" class="ghost">刷新进度</button>
           </div>
-          <!-- 分级闯关（原有逻辑保持不变） -->
-          <div id="examPanel" class="full-panel hidden">
-            <aside class="exam-side">
-              <div class="exam-back"><button id="examBack1" class="btn-mini">‹ 返回测试中心</button></div>
-              <h3 style="margin:4px 10px 8px">等级测试</h3>
-              <div class="exam-tip" style="margin:0 10px 10px;color:var(--muted);font-size:12px">逐级解锁 · 通过当前等级才能进入下一级</div>
-              <div id="examLevels" class="exam-levels"></div>
-            </aside>
-            <section class="exam-main">
-              <div id="examBody" class="exam-body"><div class="muted">点击左侧等级开始测试</div></div>
-            </section>
-          </div>
-          <!-- 真题 / 自建测试答题区 -->
-          <div id="examCustomPanel" class="full-panel hidden">
-            <aside class="exam-side">
-              <div class="exam-back"><button id="examBack2" class="btn-mini">‹ 返回测试中心</button></div>
-              <div id="examCustomList" class="exam-levels"></div>
-            </aside>
-            <section class="exam-main">
-              <div id="examCustomBody" class="exam-body"><div class="muted">选择左侧测试开始</div></div>
-            </section>
-          </div>
+          <div id="levelMap" class="level-map"></div>
         </div>
 
         <!-- 真题库页：GESP / CSP-J / CSP-S / CSP-X 全部真题 + 逐题解题指导 -->
@@ -129,6 +107,7 @@
             </select>
             <select id="exYear" title="年份"><option value="ALL">全部年份</option></select>
             <select id="exLevel" title="级别/省份"><option value="ALL">全部级别</option></select>
+            <select id="exChapter" title="章节"><option value="ALL">全部章节</option></select>
             <input id="exKw" placeholder="搜索题号 / 标题 / 考点">
             <span id="exCount" class="muted"></span>
             <span class="spacer"></span>
@@ -420,9 +399,10 @@
   </div>
 </div>
 
-<script src="anim.js?v=V12400"></script>
-<script src="media.js?v=V12400"></script>
-<script src="guide.js?v=V12400"></script>
-<script src="app.js?v=V12400"></script>
+<script src="markdown.js?v=V12500"></script>
+<script src="anim.js?v=V12500"></script>
+<script src="media.js?v=V12500"></script>
+<script src="guide.js?v=V12500"></script>
+<script src="app.js?v=V12500"></script>
 </body>
 </html>

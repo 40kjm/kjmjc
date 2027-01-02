@@ -250,9 +250,9 @@ button.icon-only .ic { margin: 0; font-size: 15px; }
 .prob-info {
   padding: 12px 16px; background: var(--panel); border: 1px solid var(--line-soft);
   border-radius: 12px; height: var(--prob-h, 200px); min-height: 56px; flex: none; overflow: auto;
-  white-space: pre-wrap; font-size: 12.5px; line-height: 1.75; color: #cbd4e4;
+  white-space: normal; font-size: 12.5px; line-height: 1.75; color: #cbd4e4;
 }
-.prob-info b { color: var(--accent); }
+.prob-info b, .prob-info strong { color: var(--accent); }
 #editor {
   flex: 1; min-height: 0; border: 1px solid var(--line-soft);
   border-radius: 12px; overflow: hidden;
@@ -844,7 +844,7 @@ input.vip-blue-input { color: #79c0ff !important; font-weight: 600; border-color
   letter-spacing: .3px; border-left: 3px solid var(--accent); padding-left: 10px;
 }
 .doc-body {
-  white-space: pre-wrap; tab-size: 4;
+  white-space: normal; tab-size: 4;
   font: 14px/1.9 "Microsoft YaHei", "Segoe UI", sans-serif; color: #d9e0ed;
 }
 .inline-media {
@@ -862,3 +862,84 @@ input.vip-blue-input { color: #79c0ff !important; font-weight: 600; border-color
   border: 1px solid var(--line-soft); background: #162032; color: #d9e0ed; font-size: 12px;
 }
 .inline-media .anim-counter { font-size: 12px; color: var(--dim); }
+
+/* ===== V12.5.0 等级闯关地图 + 题库集合分组 ===== */
+.lv-head { display: flex; align-items: center; gap: 14px; padding: 12px 18px; flex: none; border-bottom: 1px solid var(--line); background: var(--panel); }
+.lv-head h2 { margin: 0; font-size: 17px; }
+.lv-head p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+.lv-head #lvSummary { margin-left: auto; font-size: 12px; }
+.level-map { flex: 1; min-height: 0; overflow: auto; padding: 16px 18px 28px; display: flex; flex-direction: column; gap: 14px; }
+.lv-card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 13px 16px; }
+.lv-card.current { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(90,169,255,.22); }
+.lv-card.passed { border-color: var(--ok); }
+.lv-card.locked { opacity: .62; }
+.lv-card-head { display: flex; align-items: center; gap: 12px; }
+.lv-no { width: 44px; height: 44px; flex: none; border-radius: 10px; background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; font-weight: 800; font-size: 16px; display: flex; align-items: center; justify-content: center; }
+.lv-card.passed .lv-no { background: linear-gradient(135deg, var(--ok), #2aa9a0); }
+.lv-card.locked .lv-no { background: var(--panel-3); color: var(--dim); }
+.lv-info { flex: 1; min-width: 0; }
+.lv-info b { font-size: 15px; display: block; }
+.lv-tag { font-size: 12px; color: var(--muted); }
+.lv-stat { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
+.lv-stat b { color: var(--text); font-size: 14px; }
+.lv-badge { padding: 2px 8px; border-radius: 999px; background: var(--panel-3); color: var(--muted); }
+.lv-card.current .lv-badge { background: rgba(90,169,255,.16); color: var(--accent); }
+.lv-card.passed .lv-badge { background: rgba(79,209,139,.16); color: var(--ok); }
+.lv-bar { position: relative; height: 4px; margin-top: 10px; border-radius: 4px; background: var(--panel-3); overflow: hidden; }
+.lv-bar i { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg, var(--accent), var(--ok)); }
+.lv-chs { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 8px; margin-top: 12px; }
+.lv-ch { position: relative; overflow: hidden; text-align: left; padding: 8px 10px 11px; border-radius: 8px; border: 1px solid var(--line-soft); background: var(--panel-2); color: var(--text); cursor: pointer; font: inherit; }
+.lv-ch:hover { border-color: var(--accent); background: var(--panel-3); }
+.lv-ch.doing { border-color: rgba(79,209,139,.5); }
+.lv-ch-id { font-size: 11px; color: var(--accent); margin-right: 6px; }
+.lv-ch b { font-size: 12.5px; font-weight: 600; }
+.lv-ch-prog { float: right; font-size: 11px; color: var(--muted); }
+.lv-ch i { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--ok); }
+.lv-exam { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line-soft); font-size: 12px; }
+.lv-ex-pid { padding: 3px 9px; margin-left: 4px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); cursor: pointer; font: inherit; }
+.lv-ex-pid.ok { border-color: var(--ok); color: var(--ok); }
+.lv-ex-start, .lv-ex-submit { margin-left: auto; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--accent); background: rgba(90,169,255,.14); color: var(--accent); cursor: pointer; font: inherit; font-weight: 600; }
+.lv-ex-submit:disabled { opacity: .45; cursor: not-allowed; }
+.ex-group { padding: 6px 10px; margin: 8px 0 2px; font-size: 12px; font-weight: 700; color: var(--accent); background: var(--panel-2); border-left: 3px solid var(--accent); border-radius: 4px; }
+.ex-group.sub { color: var(--warn); border-left-color: var(--warn); font-weight: 600; padding: 4px 10px; margin: 10px 0 2px; }
+
+/* ===== Markdown + LaTeX 统一排版（题面 / 教程 / 引导） ===== */
+.doc-body p, .prob-info p, .guide-sec p { margin: 0 0 10px; }
+.doc-body h1, .doc-body h2, .doc-body h3, .doc-body h4,
+.prob-info h1, .prob-info h2, .prob-info h3, .prob-info h4 {
+  margin: 14px 0 8px; color: var(--accent); line-height: 1.4; font-weight: 700;
+}
+.doc-body h1, .prob-info h1 { font-size: 20px; }
+.doc-body h2, .prob-info h2 { font-size: 17px; }
+.doc-body h3, .prob-info h3 { font-size: 15px; }
+.doc-body h4, .prob-info h4 { font-size: 14px; }
+.doc-body ul, .doc-body ol, .prob-info ul, .prob-info ol, .guide-sec ol {
+  margin: 6px 0 10px; padding-left: 24px;
+}
+.doc-body li, .prob-info li, .guide-sec li { margin: 3px 0; }
+.doc-body code, .prob-info code, .guide-sec code {
+  padding: 1px 5px; border-radius: 4px; background: var(--panel-3);
+  color: #ffd166; font: 12.5px/1.5 Consolas, "Courier New", monospace;
+}
+.doc-body pre, .prob-info pre, .guide-sec pre {
+  margin: 10px 0; padding: 10px 12px; border-radius: 8px;
+  background: #0d1420; border: 1px solid var(--line-soft); overflow: auto;
+  white-space: pre; font: 12.5px/1.6 Consolas, "Courier New", monospace;
+}
+.doc-body pre code, .prob-info pre code, .guide-sec pre code { padding: 0; background: none; color: #d9e0ed; }
+.doc-body blockquote, .prob-info blockquote {
+  margin: 10px 0; padding: 6px 12px; border-left: 3px solid var(--accent-2);
+  background: var(--panel-2); border-radius: 0 6px 6px 0; color: var(--muted);
+}
+.doc-body table, .prob-info table {
+  border-collapse: collapse; margin: 10px 0; font-size: 12.5px;
+}
+.doc-body th, .doc-body td, .prob-info th, .prob-info td {
+  border: 1px solid var(--line); padding: 5px 9px; text-align: center;
+}
+.doc-body th, .prob-info th { background: var(--panel-2); color: var(--accent); }
+.doc-body a, .prob-info a, .guide-sec a { color: var(--accent); text-decoration: underline; }
+.doc-body hr, .prob-info hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
+.md-math { color: #ffd166; font-family: "Cambria Math", "Times New Roman", serif; }
+.md-math sub, .md-math sup { font-size: .72em; line-height: 0; }
+.doc-body img, .prob-info img { max-width: 100%; border-radius: 6px; }

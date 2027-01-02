@@ -282,7 +282,9 @@
       var s = secs[i];
       html += '<div class="doc-sec">' +
         (s.title ? '<h3 class="doc-sec-title">' + esc(s.title) + '</h3>' : '') +
-        '<div class="doc-body">' + esc(s.body.join('\n')) + '</div></div>';
+        '<div class="doc-body">' + (window.KjmMarkdown
+          ? window.KjmMarkdown.render(s.body.join('\n'))
+          : esc(s.body.join('\n'))) + '</div></div>';
       var kind = ins[i + 1];
       if (kind === 'v1') html += videoBlock(w, 0, v1, t1, kw);
       else if (kind === 'v2') html += videoBlock(w, 1, v2, t2, kw);
