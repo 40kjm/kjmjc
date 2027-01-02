@@ -13,7 +13,7 @@
   var chatName = '', chatLastId = 0, chatTimer = null, chatES = null, unread = 0;
   var me = null;                    // 我的资料（币/好友码/装扮）
   var profileNamed = false;         // 云端是否已确认昵称（以服务端为准，重装不丢）
-  var APP_VER = 'V12.3.0';          // 客户端本地版本，用于自动更新比对
+  var APP_VER = 'V12.4.0';          // 客户端本地版本，用于自动更新比对
   var deviceId = '';                // 本机持久设备凭证（服务端身份隔离，同网不串号）
   function devParam() { return deviceId ? '&device=' + enc(deviceId) : ''; }
   var catalog = [], myFriends = [], pmWith = null, pmLastId = 0, pmTimer = null;
@@ -270,7 +270,6 @@
   function loadGuideState(info, container, prefix, suffix) {
     if (!window.KjmGuide) return;
     guideView = { info: info, container: container, prefix: prefix || '', suffix: suffix || '', state: null };
-    if (info && info.ai) { drawAiGuideView(); return; }
     drawGuideView();   // 先显示扣币规则和价格，不等网络
     if (!state.online) {
       guideView.state = { free: true, paidLevel: 3, coins: 0, rule: window.KjmGuide.rule(info.dif) };
@@ -289,6 +288,7 @@
     if (!guideView) return;
     var v = guideView, rule = (v.state && v.state.rule) || window.KjmGuide.rule(v.info.dif);
     var cost = rule.costs[lv - 1];
+    var rw = rule.reward * (v.info.ai ? 3 : 1);
     if (v.state && v.state.free) { note('作者设备免扣，已解锁', 'out-ok'); return; }
     if (v.state && typeof v.state.coins === 'number' && v.state.coins < cost) {
       note('小白币不够：解锁本级需 ' + cost + ' 币，当前 ' + v.state.coins +
@@ -296,7 +296,7 @@
       return;
     }
     if (!confirm('查看「第 ' + lv + ' 级引导」将扣除 ' + cost + ' 小白币（做完本题可得 ' + rule.reward +
-      ' 币，按难度计价，扣得比奖励多）。同一级只扣一次，重看免费。确定扣币解锁？')) return;
+      ' 币，按难度计价；做对可得 ' + rw + ' 币' + (v.info.ai ? '（AI 题 3 倍）' : '') + '）。同一级只扣一次，重看免费。确定扣币解锁？')) return;
     apiPost('/api/guide/unlock', { pid: String(v.info.id || ''), level: lv }, function (d) {
       if (!d || !d.ok) { note((d && d.error) || '解锁失败，请稍后重试', 'out-err'); return; }
       if (typeof d.coins === 'number') {
@@ -308,7 +308,7 @@
       } else if (v.state) {
         v.state.paidLevel = Math.max(v.state.paidLevel || 0, d.paidLevel || lv);
       }
-      note(d.paid ? ('已扣 ' + d.cost + ' 小白币解锁第 ' + lv + ' 级引导；做完本题可赚 ' + rule.reward + ' 币')
+      note(d.paid ? ('已扣 ' + d.cost + ' 小白币解锁第 ' + lv + ' 级引导；做完本题可赚 ' + rw + ' 币')
         : '本级已解锁，重看不扣币', 'out-ok');
       drawGuideView();
     });
@@ -319,7 +319,7 @@
     $('probInfo').innerHTML = probStatementHtml +
       (probGuideInfo && window.KjmGuide
         ? '<button class="prob-guide-btn" id="btnProbGuide">' +
-          (probGuideInfo.ai ? '查看免费三级解题引导（AI 模拟题不计小白币）' :
+          (probGuideInfo.ai ? '查看分级解题指导（看题解扣小白币 · AI 题做对加 3 倍）' :
             '查看分级解题指导（看题解扣小白币 · 按难度计价 · 不直接出答案）') + '</button>' : '');
     var b = $('btnProbGuide');
     if (b) b.onclick = showProbGuide;
@@ -351,6 +351,7 @@
       dif: rec.dif, rate: rec.rate, tags: tagNamesOf(rec.tags), chapters: chapters
     };
     if (rec.ai) { g.ai = true; g.guide = rec.guide || []; }
+    if (rec.gesp) { g.gesp = true; g.cat = rec.cat || 'GESP题库'; g.levelId = rec.levelId; g.chapterId = rec.chapterId; }
     return g;
   }
   function renderProblemPanel(p, gInfo) {
@@ -360,7 +361,7 @@
                '地址：' + (p.url || '') + '\n\n题目详情加载中...';
     probStatementHtml = esc(info);
     showProbStatement();
-    if (p.ai) {
+    if (p.ai || p.gesp) {
       probStatementHtml = esc('【' + (p.title || '') + '】 ' + (p.dif || '') + '\n\n' + (p.desc || ''));
       showProbStatement();
       return;
@@ -403,7 +404,7 @@
     });
   }
   function openExamProblem(rec, stay) {
-    var isAi = !!rec.ai, aiDesc = '';
+    var isAi = !!rec.ai, isGesp = !!rec.gesp, isLocal = isAi || isGesp, aiDesc = '';
     if (isAi) {
       aiDesc = (rec.desc || '') + '\n\n【输入格式】' + (rec.inputSpec || '') +
         '\n【输出格式】' + (rec.outputSpec || '') + '\n\n【样例】\n';
@@ -411,10 +412,16 @@
       for (var si = 0; si < ss.length; si++) {
         aiDesc += '样例 ' + (si + 1) + '\n输入:\n' + ss[si][0] + '\n输出:\n' + ss[si][1] + '\n';
       }
+    } else if (isGesp) {
+      aiDesc = (rec.desc || '') + (rec.hint ? '\n\n【提示】' + rec.hint : '') + '\n\n【样例】\n';
+      var gs = rec.samples || [];
+      for (var gi = 0; gi < gs.length; gi++) {
+        aiDesc += '样例 ' + (gi + 1) + '\n输入:\n' + gs[gi][0] + '\n输出:\n' + gs[gi][1] + '\n';
+      }
     }
     prob = { id: rec.id, title: rec.title, dif: window.KjmGuide ? window.KjmGuide.difName(rec.dif) : '',
-             url: isAi ? '' : ('https://www.luogu.com.cn/problem/' + rec.id),
-             ai: isAi, desc: aiDesc, samples: rec.samples || [] };
+             url: isLocal ? '' : ('https://www.luogu.com.cn/problem/' + rec.id),
+             ai: isAi, gesp: isGesp, desc: aiDesc, samples: rec.samples || [] };
     probW = -1; probI = -1;
     if (!stay) switchPage('code');
     $('probName').textContent = rec.id;
@@ -439,28 +446,36 @@
       var self = this;
       fetch('exams.json').then(function (r) { return r.json(); }).then(function (d) {
         apiGet('/api/ai/bank', function (ad) {
+          var ids = {};
+          for (var z = 0; z < d.exams.length; z++) ids[d.exams[z].id] = 1;
           if (ad && ad.ok && ad.problems) {
-            var ids = {};
-            for (var z = 0; z < d.exams.length; z++) ids[d.exams[z].id] = 1;
             for (var k = 0; k < ad.problems.length; k++) {
               var q = Object.assign({ cat: 'AI模拟', yr: 0 }, ad.problems[k]);
               if (!ids[q.id]) { d.exams.push(q); ids[q.id] = 1; }
             }
           }
-          self.data = d; self.loading = false;
-          if (window.KjmGuide) window.KjmGuide.chapters = chapters;
-          var years = {}, cats = {};
-          for (var i = 0; i < d.exams.length; i++) {
-            if (d.exams[i].yr) years[d.exams[i].yr] = 1;
-            cats[d.exams[i].cat] = 1;
-          }
-          var ysel = $('exYear');
-          Object.keys(years).sort().reverse().forEach(function (y) {
-            var o = document.createElement('option'); o.value = y; o.textContent = y + ' 年'; ysel.appendChild(o);
+          apiGet('/api/gesp/list', function (gd) {
+            if (gd && gd.ok && gd.problems) {
+              for (var m = 0; m < gd.problems.length; m++) {
+                var gp = Object.assign({ cat: 'GESP题库', yr: 0 }, gd.problems[m]);
+                if (!ids[gp.id]) { d.exams.push(gp); ids[gp.id] = 1; }
+              }
+            }
+            self.data = d; self.loading = false;
+            if (window.KjmGuide) window.KjmGuide.chapters = chapters;
+            var years = {}, cats = {};
+            for (var i = 0; i < d.exams.length; i++) {
+              if (d.exams[i].yr) years[d.exams[i].yr] = 1;
+              cats[d.exams[i].cat] = 1;
+            }
+            var ysel = $('exYear');
+            Object.keys(years).sort().reverse().forEach(function (y) {
+              var o = document.createElement('option'); o.value = y; o.textContent = y + ' 年'; ysel.appendChild(o);
+            });
+            self.bind();
+            self.refreshLevels();
+            self.render();
           });
-          self.bind();
-          self.refreshLevels();
-          self.render();
         });
       }).catch(function (e) {
         self.loading = false;
@@ -508,10 +523,11 @@
         }
         list.push(e);
       }
-      $('exCount').textContent = '共 ' + list.length + ' 题 / 收录 ' + this.data.exams.length + ' 题';
+      var shown = list.slice(0, 400);
+      $('exCount').textContent = '显示 ' + shown.length + ' / 匹配 ' + list.length + ' 题 · 收录 ' + this.data.exams.length + ' 题';
       var box = $('examList'), html = '';
-      for (var j = 0; j < list.length; j++) {
-        var q = list[j], tgs = tagNamesOf(q.tags).slice(0, 4);
+      for (var j = 0; j < shown.length; j++) {
+        var q = shown[j], tgs = tagNamesOf(q.tags).slice(0, 4);
         html += '<div class="exam-item' + (this.sel && this.sel.id === q.id ? ' on' : '') + '" data-id="' + esc(q.id) + '">' +
           '<div class="ex-top"><span class="ex-pid">' + esc(q.id) + '</span><span>' + esc(q.cat) + (q.yr ? ' ' + q.yr : '') +
           (q.mo && q.cat === 'GESP' ? '.' + String(q.mo).padStart(2, '0') : '') +
@@ -540,59 +556,101 @@
       this.showGuide(rec);
     },
     showGuide: function (rec) {
-      var suffix = rec.ai
-        ? '<div style="margin-top:10px"><button class="media-btn primary" id="exGoCode">全屏打开 ' + esc(rec.id) + ' 写代码（AI 模拟题不计小白币）</button></div>'
-        : '<div style="margin-top:10px"><button class="media-btn primary" id="exGoCode">全屏打开 ' + esc(rec.id) + ' 写代码（做完按难度加小白币）</button></div>';
+      var tip = rec.ai ? '（AI 题：出题扣币 · 样例全通过加 3 倍币）'
+        : rec.gesp ? '（GESP 题库 · 样例全通过按难度加币）'
+        : '（做完按难度加小白币）';
+      var suffix = '<div style="margin-top:10px"><button class="media-btn primary" id="exGoCode">全屏打开 ' + esc(rec.id) + ' 写代码' + tip + '</button></div>';
       loadGuideState(guideOfExam(rec), $('examGuide'), '', suffix);
     },
-    aiTopics: null,
+    aiTopics: null, aiPrices: null, aiCoins: null, aiFree: false,
+    paintAi: function () {
+      var T = this.aiTopics || [], lv = Number($('aiLevel') ? $('aiLevel').value : 1) || 1;
+      var cnt = Number($('aiNum') ? $('aiNum').value : 1) || 1;
+      var cur = T.filter(function (x) { return x.level === lv; })[0] || { topics: [] };
+      var sel = $('aiTopic');
+      if (sel) {
+        sel.innerHTML = '<option value="">随机考点</option>' + cur.topics.map(function (t) {
+          return '<option value="' + esc(t.id) + '">' + esc(t.name) + '</option>';
+        }).join('');
+      }
+      var pr = (this.aiPrices && this.aiPrices[lv]) || { cost: 25 * cnt, reward: 36 * cnt };
+      var box = $('aiPrice');
+      if (box) {
+        box.innerHTML = '🪙 当前余额：<b>' + (this.aiCoins == null ? '...' : this.aiCoins) + ' 币</b>　|　' +
+          '生成 <b>' + cnt + ' 题</b>扣 <b>' + (this.aiFree ? 0 : pr.cost * cnt) + ' 币</b>' +
+          '　|　样例全通过可得 <b>+' + pr.reward * cnt + ' 币</b>（3 倍奖励）' +
+          (this.aiFree ? '　<span class="guide-paid-tag">作者设备免扣</span>' : '');
+      }
+    },
     aiPanel: function () {
       var self = this;
-      function paint() {
-        var T = self.aiTopics || [], lv = Number($('aiLevel') ? $('aiLevel').value : 1) || 1;
-        var cur = T.filter(function (x) { return x.level === lv; })[0] || { topics: [] };
-        var sel = $('aiTopic');
-        if (sel) {
-          sel.innerHTML = '<option value="">随机考点</option>' + cur.topics.map(function (t) {
-            return '<option value="' + esc(t.id) + '">' + esc(t.name) + '</option>';
-          }).join('');
-        }
-      }
       var opts = '';
       for (var i = 1; i <= 8; i++) opts += '<option value="' + i + '">' + '一二三四五六七八'[i - 1] + '级</option>';
       $('examGuide').innerHTML = '<div class="guide-box">' +
-        '<div class="guide-head"><b>AI 出题 · 服务端参数化生成</b><span class="guide-meta">不接外接模型</span></div>' +
+        '<div class="guide-head"><b>AI 出题 · 服务端参数化生成</b><span class="guide-meta">与正常题同规则计币</span></div>' +
         '<div class="guide-sec">按 GESP 考纲和级别实时合成题目与样例，样例由同参数参考解法算出并自检；' +
-        '参考代码只留在服务端校验，绝不直接给答案。AI 模拟题免费练习，不扣也不加小白币。</div>' +
+        '参考代码只留在服务端校验，绝不直接给答案。<b>出题先扣小白币，例题全部样例通过即算做对，按难度发 3 倍奖励</b>；' +
+        '生成失败或限频自动退币，同一题只发一次奖励。生成的题持久化保存在服务端。</div>' +
         '<div class="guide-sec">级别 <select id="aiLevel" style="margin:0 6px">' + opts + '</select>' +
         ' 考点 <select id="aiTopic" style="margin:0 6px"><option value="">随机考点</option></select>' +
         ' 数量 <select id="aiNum" style="margin:0 6px"><option value="1">1 题</option><option value="2">2 题</option><option value="3">3 题</option></select></div>' +
-        '<div style="margin-top:10px"><button class="media-btn primary" id="aiGenBtn">✦ 生成新题</button> ' +
-        '<button class="media-btn" id="aiBankBtn">精编题库 16 题</button></div>' +
-        '<div class="guide-sec" id="aiGenMsg">选择级别后点「生成新题」；或切换到「AI 模拟题」分类查看常驻精编题。</div></div>';
-      $('aiLevel').onchange = paint;
+        '<div class="guide-sec" id="aiPrice">价格加载中...</div>' +
+        '<div style="margin-top:10px"><button class="media-btn primary" id="aiGenBtn">✦ 扣币生成新题</button> ' +
+        '<button class="media-btn" id="aiBankBtn">精编题库 16 题</button> ' +
+        '<button class="media-btn" id="aiGespBtn">GESP 题库 1740 题</button></div>' +
+        '<div class="guide-sec" id="aiGenMsg">选择级别和数量后点「扣币生成新题」；也可切换到「GESP 题库」做服务端导入的题目。</div></div>';
+      $('aiLevel').onchange = function () { self.paintAi(); };
+      $('aiNum').onchange = function () { self.paintAi(); };
       $('aiBankBtn').onclick = function () {
         $('exCat').value = 'AI模拟'; $('exYear').value = 'ALL'; $('exLevel').value = 'ALL'; $('exKw').value = '';
         self.refreshLevels(); self.render();
       };
+      $('aiGespBtn').onclick = function () {
+        $('exCat').value = 'GESP题库'; $('exYear').value = 'ALL'; $('exLevel').value = 'ALL'; $('exKw').value = '';
+        self.refreshLevels(); self.render();
+      };
       $('aiGenBtn').onclick = function () { self.generateAi(); };
-      if (self.aiTopics) { paint(); return; }
-      apiGet('/api/ai/topics', function (d) {
-        if (d && d.ok) { self.aiTopics = d.topics || []; paint(); }
-        else { var m = $('aiGenMsg'); if (m) m.textContent = '连接服务端失败，AI 出题暂不可用'; }
+      if (self.aiTopics) { self.paintAi(); return; }
+      apiGet('/api/ai/topics?name=' + enc(myName()), function (d) {
+        if (d && d.ok) {
+          self.aiTopics = d.topics || []; self.aiPrices = d.prices || {};
+          self.aiCoins = d.coins; self.aiFree = !!d.free;
+          self.paintAi();
+        } else {
+          var m = $('aiGenMsg'); if (m) m.textContent = '连接服务端失败，AI 出题暂不可用';
+        }
       });
     },
     generateAi: function () {
       var self = this, msg = $('aiGenMsg');
-      if (msg) msg.textContent = '正在服务端生成并自检样例...';
+      var lv = Number($('aiLevel') ? $('aiLevel').value : 1) || 1;
+      var cnt = Number($('aiNum') ? $('aiNum').value : 1) || 1;
+      var pr = (self.aiPrices && self.aiPrices[lv]) || { cost: 25, reward: 36 };
+      var cost = self.aiFree ? 0 : pr.cost * cnt, reward = pr.reward * cnt;
+      if (!self.aiFree && !confirm('生成 ' + cnt + ' 道 ' + lv + ' 级 AI 题将扣除 ' + cost +
+          ' 小白币（当前 ' + (self.aiCoins == null ? '?' : self.aiCoins) + ' 币）；' +
+          '做完并样例全通过可得 +' + reward + ' 币（3 倍奖励）。确定生成？')) return;
+      if (msg) msg.textContent = '正在扣币并在服务端生成、自检样例...';
       apiPost('/api/ai/generate', {
-        level: Number($('aiLevel') ? $('aiLevel').value : 1) || 1,
-        topic: $('aiTopic') ? $('aiTopic').value : '',
-        count: Number($('aiNum') ? $('aiNum').value : 1) || 1
+        level: lv, topic: $('aiTopic') ? $('aiTopic').value : '', count: cnt, name: myName()
       }, function (d) {
         if (!d || !d.ok || !d.problems || !d.problems.length) {
           if (msg) msg.textContent = '生成失败：' + ((d && d.error) || '服务端未响应');
+          if (d && typeof d.coins === 'number') {
+            self.aiCoins = d.coins;
+            $('coinsNum').textContent = d.coins;
+            if ($('shopCoins')) $('shopCoins').textContent = d.coins;
+            self.paintAi();
+          }
           return;
+        }
+        if (typeof d.coins === 'number') {
+          self.aiCoins = d.coins;
+          $('coinsNum').textContent = d.coins;
+          if ($('shopCoins')) $('shopCoins').textContent = d.coins;
+          if ($('shopCoinsSide')) $('shopCoinsSide').textContent = d.coins;
+          if (me) me.coins = d.coins;
+          self.paintAi();
         }
         var ids = {};
         for (var i = 0; i < self.data.exams.length; i++) ids[self.data.exams[i].id] = 1;
@@ -605,7 +663,8 @@
         $('exCat').value = 'AI模拟'; $('exYear').value = 'ALL'; $('exLevel').value = 'ALL'; $('exKw').value = '';
         self.refreshLevels(); self.sel = null; self.render();
         if (added.length) self.select(added[0]);
-        if (msg) msg.textContent = '已生成 ' + added.length + ' 道新题并载入中间 IDE';
+        if (msg) msg.textContent = '已生成 ' + added.length + ' 道新题并载入中间 IDE；扣 ' + (d.cost || 0) +
+          ' 币，样例全通过可得 +' + (d.reward || reward) + ' 币';
       });
     }
   };
@@ -704,7 +763,23 @@
     out('----- 样例测试 -----', 'out-dim');
     call('testSamples', { pid: prob.id, code: editor.getValue() }, function (r) {
       status(r.ok ? '测试完成' : '测试失败');
-      if (r.out) out(r.out.replace(/\r\n/g, '\n'), r.ok ? 'out-ok' : 'out-err');
+      var txt = r.out ? r.out.replace(/\r\n/g, '\n') : '';
+      if (txt) out(txt, r.ok ? 'out-ok' : 'out-err');
+      // AI 题与导入的 GESP 题库：样例全通过即算做完，服务端按难度发币（AI 题 3 倍）
+      if ((prob.ai || prob.gesp) && r.ok) {
+        var mm = txt.match(/\[通过\s+(\d+)\s*\/\s*(\d+)\]/);
+        if (mm && Number(mm[1]) > 0 && Number(mm[1]) === Number(mm[2])) {
+          var dk = '0|' + prob.id;
+          if (!doneKeys[dk]) {
+            doneKeys[dk] = true;
+            syncProgressCloud();
+            note('全部样例通过，已记入完成记录；云端按难度发放小白币' +
+              (prob.ai ? '（AI 题 3 倍奖励）' : '') + '，同一题只发一次', 'out-ok');
+          } else {
+            note('全部样例通过；本题已完成过，奖励不重复发放', 'out-ok');
+          }
+        }
+      }
     });
   }
 
@@ -936,7 +1011,9 @@
         if (Array.isArray(rec.read)) rec.read.forEach(function (w) { readSet[Number(w)] = true; });
         if (Array.isArray(rec.done)) {
           doneKeys = {};
-          rec.done.forEach(function (k) { if (typeof k === 'string' && k.indexOf('|') > 0) doneKeys[k] = true; });
+          rec.done.forEach(function (k) {
+            if (typeof k === 'string' && (k.indexOf('|') > 0 || /^(AI|g\d|past-)/i.test(k))) doneKeys[k] = true;
+          });
         }
       }
       if (cb) cb();

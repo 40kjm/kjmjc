@@ -420,13 +420,16 @@
     var biliUrl = 'https://search.bilibili.com/all?keyword=' + encodeURIComponent(pid ? (pid + ' 题解 ' + main.kw) : kw);
     var searchUrl = 'https://www.baidu.com/s?wd=' + encodeURIComponent((pid ? pid + ' ' : '') + stripPrefix(info.title) + ' 题解 C++');
     var r = state.rule || rule(info.dif);
+    // AI 题出题先扣币，做对发 3 倍奖励
+    var reward = r.reward * (info.ai ? 3 : 1);
+    var rShow = info.ai ? Object.assign({}, r, { reward: reward }) : r;
     var chRw = (info.w != null && info.chapters) ? chapterReward(info.w, window.KjmGuide.bank) : null;
 
     var meta = [];
     if (info.cat) meta.push(esc(info.cat) + (info.yr ? ' ' + info.yr : '') + (info.mo ? '.' + String(info.mo).padStart(2, '0') : '') + (info.lvl ? ' ' + esc(info.lvl) : ''));
     meta.push('难度：' + esc(difName(info.dif)) + ' ' + DIFF_STARS(info.dif));
     if (info.rate) meta.push('洛谷 AC 率：' + info.rate + '%');
-    meta.push('做完本题 +' + r.reward + ' 币');
+    meta.push('做完本题 +' + reward + (info.ai ? ' 币（AI 题 3 倍）' : ' 币'));
 
     var paid = Math.max(0, Number(state.paidLevel) || 0);
     var free = !!state.free;
@@ -441,8 +444,8 @@
     // 明确告知扣币与奖励规则（用户要求：一定要说）
     html += '<div class="guide-cost-banner">' +
       '<div><b>🪙 看题解要扣小白币，扣得比做题赚得多：</b>' +
-      '本题做完 <b>+' + r.reward + ' 币</b>' + (chRw != null ? '，学完本章 <b>+' + chRw + ' 币</b>' : '，学完对应章节也按难度加币') + '；' +
-      '解锁本站三级引导分别扣 <b>' + r.costs.join(' / ') + ' 币</b>（全解锁共 <b>' + r.totalGuide + ' 币</b>，约等于 ' + Math.round(r.totalGuide / Math.max(1, r.reward)) + ' 道本题的奖励）。' +
+      '本题做完 <b>+' + reward + ' 币</b>' + (chRw != null ? '，学完本章 <b>+' + chRw + ' 币</b>' : '，学完对应章节也按难度加币') + '；' +
+      '解锁本站三级引导分别扣 <b>' + r.costs.join(' / ') + ' 币</b>（全解锁共 <b>' + r.totalGuide + ' 币</b>，约等于 ' + Math.round(r.totalGuide / Math.max(1, reward)) + ' 道本题的奖励）。' +
       '价格随题目难度上升，禁止光看题解不做题。</div>' +
       '<div class="guide-cost-sub">同一题同一级只扣一次，重复查看免费；已扣的币不会因重看再扣。' +
       (free ? '你是作者设备，题解全免扣。' : (coins == null ? '' : '当前余额：<b>' + coins + ' 币</b>。')) +
@@ -474,7 +477,10 @@
 
     // 站外题解来源（跳转不扣本站币，可作为补充）
     html += '<div class="guide-sec"><h4>③ 别处找题解（站外跳转，不扣本站小白币）</h4><p class="guide-muted">' +
-      '本站刻意不搬运他人题解和 AC 代码。看完思路仍卡住，可去下面站点对照别人的<b>思路</b>，理解后关掉页面自己写。</p>' +
+      (info.ai || info.gesp
+        ? '本题由服务端生成/导入，不在洛谷题库；在中间 IDE 里写完代码并点「样例测试」，全部样例通过即算做完并按难度加币。'
+        : '本站刻意不搬运他人题解和 AC 代码。看完思路仍卡住，可去下面站点对照别人的<b>思路</b>，理解后关掉页面自己写。') +
+      '</p>' +
       '<div class="guide-links">' +
       (url ? '<a class="media-btn" href="' + url + '" target="_blank" rel="noopener">洛谷题面</a>' : '') +
       (solUrl ? '<a class="media-btn primary" href="' + solUrl + '" target="_blank" rel="noopener">洛谷题解（他人 AC 思路）</a>' : '') +
@@ -493,10 +499,10 @@
           ? '<span class="guide-paid-tag">' + (free ? '作者免扣 · 已解锁' : (lv <= paid ? '已付费解锁 · 重看免费' : '免费')) + '</span>'
           : '<span class="guide-price">🪙 ' + r.costs[lv - 1] + ' 币</span>') + '</div>';
       if (unlocked) {
-        html += levelBody(lv, info, main, extras, tipsOf(info.title), chs, r);
+        html += levelBody(lv, info, main, extras, tipsOf(info.title), chs, rShow);
       } else {
         html += '<div class="guide-lock-box">先自己试着做。卡住了再花 <b>' + r.costs[lv - 1] +
-          ' 小白币</b>解锁本级（做完本题可得 ' + r.reward + ' 币）。' +
+          ' 小白币</b>解锁本级（做完本题可得 ' + reward + ' 币）。' +
           '<button class="guide-pay-btn" data-unlock="' + lv + '">花 ' + r.costs[lv - 1] + ' 币解锁「' + levelNames[lv] + '」</button></div>';
       }
       html += '</div>';

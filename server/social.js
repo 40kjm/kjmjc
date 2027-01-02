@@ -216,6 +216,7 @@ function blankRec(uid, name) {
     earned: { chapters: [], problems: [], chatDays: {} },
     guidePaid: {},
     guideSpent: 0,
+    aiSpent: 0,
     checkin: '',
   };
 }
@@ -254,6 +255,7 @@ function readRec(name) {
       earned,
       guidePaid,
       guideSpent: Math.max(0, Number(r.guideSpent) || 0),
+      aiSpent: Math.max(0, Number(r.aiSpent) || 0),
       checkin: String(r.checkin || ''),
     };
   } catch (e) {
@@ -461,9 +463,42 @@ function today() {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 
+/* ---------- AI 出题：出题按等级扣币，做对发 3 倍奖励 ---------- */
+// 出题价 = 同难度正常题奖励 ×2；做对奖 = 同难度正常题奖励 ×3
+// 例：1级 出题-25 / 做对+36；4级 -85 / +126；8级 -280 / +420
+function aiGenCost(level) { return round5(difInfo(level).reward * 2); }
+function aiReward(dif) { return difInfo(dif).reward * 3; }
+function chargeCoins(name, cost, kind) {
+  const c = Math.max(0, Math.round(Number(cost) || 0));
+  if (!c) return { ok: true, cost: 0, coins: touch(name).coins };
+  const r = touch(name);
+  if (r.coins < c) {
+    return {
+      ok: false, need: c, coins: r.coins,
+      error: '小白币不够：本次需要 ' + c + ' 币，你只有 ' + r.coins +
+        ' 币。做完题目/学完章按难度加币，或每日签到领取。'
+    };
+  }
+  r.coins -= c;
+  if (kind === 'ai_gen') r.aiSpent = (Number(r.aiSpent) || 0) + c;
+  else r.guideSpent = (Number(r.guideSpent) || 0) + c;
+  writeRec(r);
+  return { ok: true, cost: c, coins: r.coins, spent: kind === 'ai_gen' ? r.aiSpent : r.guideSpent };
+}
+function refundCoins(name, cost, kind) {
+  const c = Math.max(0, Math.round(Number(cost) || 0));
+  if (!c) return 0;
+  const r = touch(name);
+  r.coins += c;
+  if (kind === 'ai_gen') r.aiSpent = Math.max(0, (Number(r.aiSpent) || 0) - c);
+  writeRec(r);
+  return r.coins;
+}
+
 // progress 上传后调用：addRead/addDone 是本次新增的具体章/题（已由主服务校验过）
 // difMap: { chapters: { w: dif }, problems: { pid: dif } }，由主服务按题库/真题难度提供
-function earnProgress(name, addedRead, addedDone, difMap) {
+// aiSet: Set，标记哪些 pid 属于 AI 题（做对发 3 倍奖励）
+function earnProgress(name, addedRead, addedDone, difMap, aiSet) {
   const r = touch(name);
   const cmap = difMap && difMap.chapters ? difMap.chapters : {};
   const pmap = difMap && difMap.problems ? difMap.problems : {};
@@ -477,7 +512,7 @@ function earnProgress(name, addedRead, addedDone, difMap) {
   for (const pid of addedDone) {
     if (r.earned.problems.indexOf(pid) < 0) {
       r.earned.problems.push(pid);
-      gain += rewardFor('problem', pmap[pid]);
+      gain += (aiSet && aiSet.has(pid)) ? aiReward(pmap[pid]) : rewardFor('problem', pmap[pid]);
     }
   }
   if (gain) { r.coins += gain; writeRec(r); }
@@ -1515,6 +1550,7 @@ function adminDelOwned(uid, itemId) {
 
 module.exports = {
   CATALOG, RULE, DIF_TABLE, difLevel, difInfo, guideCost, guideRule, guideState, unlockGuide,
+  aiGenCost, aiReward, chargeCoins, refundCoins,
   cleanName, uidOf, uidOfIp, ipName, setIpName, isNamed, cloudSetName, codeOf, ensureCode,
   earnProgress, dailyCheckin, earnChat,
   profile, addFriend, friendList, removeFriend, searchUsers,

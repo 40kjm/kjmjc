@@ -125,7 +125,7 @@ const FAVICON_FILE = path.join(__dirname, 'public', 'favicon.jpg');
 const CLIENT_FILE = path.join(__dirname, 'public', 'kjm.exe');
 const DESKTOP_FILE = path.join(__dirname, 'public', 'kjm-ide.zip');
 const SETUP_FILE = path.join(__dirname, 'public', 'kjm-setup.exe');
-const DESKTOP_VER = process.env.DESKTOP_VER || 'V12.3.0';
+const DESKTOP_VER = process.env.DESKTOP_VER || 'V12.4.0';
 const CLIENT_VER = process.env.CLIENT_VER || 'V8.4.1';
 let FAVICON_BUF = null;
 try {
@@ -297,21 +297,73 @@ function saveContent(c) {
 
 let CONTENT = loadContent();
 
-// AI 模拟题（服务端参数化生成 + 离线精编题库，不计小白币、不混入真题）
+// AI 模拟题（服务端参数化生成 + 离线精编题库，与正常题一样计费/发奖）
 const AI_FILE = path.join(__dirname, 'content', 'ai_exams.json');
+const AI_GEN_FILE = path.join(DATA_DIR, 'ai_generated.json'); // 即时生成的题持久化，随 deploy 快照备份
 let AI_BANK = {};
 let AI_BANK_LIST = [];
 try {
   AI_BANK_LIST = JSON.parse(fs.readFileSync(AI_FILE, 'utf8')).problems || [];
   for (const q of AI_BANK_LIST) AI_BANK[String(q.id).toUpperCase()] = q;
 } catch (e) { AI_BANK_LIST = []; }
-const AI_SESSION = new Map(); // 即时生成的题临时缓存，供 /api/problem 与样例测试取题面
-function aiRemember(list) {
-  for (const q of list || []) {
-    if (AI_SESSION.size >= 200) AI_SESSION.delete(AI_SESSION.keys().next().value);
-    AI_SESSION.set(String(q.id).toUpperCase(), q);
-  }
+let AI_GEN = {};
+let AI_GEN_LIST = [];
+try {
+  AI_GEN_LIST = JSON.parse(fs.readFileSync(AI_GEN_FILE, 'utf8')).problems || [];
+  for (const q of AI_GEN_LIST) AI_GEN[String(q.id).toUpperCase()] = q;
+} catch (e) { AI_GEN_LIST = []; }
+function aiSaveGenerated() {
+  try {
+    const tmp = AI_GEN_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify({ problems: AI_GEN_LIST }));
+    fs.renameSync(tmp, AI_GEN_FILE);
+  } catch (e) {}
 }
+function aiAll() { return Object.assign({}, AI_GEN, AI_BANK); }
+const AI_SESSION = new Map(); // 即时生成的题内存索引，供 /api/problem 与样例测试取题面
+function aiRemember(list, persist) {
+  for (const q of list || []) {
+    const k = String(q.id).toUpperCase();
+    AI_SESSION.set(k, q);
+    if (q && q.dif != null) { EXTRA_DIF[k] = q.dif; EXTRA_DIF[k.toUpperCase()] = q.dif; }
+    if (!AI_BANK[k] && !AI_GEN[k]) {
+      AI_GEN[k] = q;
+      AI_GEN_LIST.push(q);
+      if (AI_GEN_LIST.length > 500) {
+        const drop = AI_GEN_LIST.shift();
+        const dk = String(drop.id).toUpperCase();
+        delete AI_GEN[dk]; AI_SESSION.delete(dk);
+      }
+    }
+  }
+  if (persist) aiSaveGenerated();
+}
+// 外部 GESP 题库（从「登神长阶」导入，落盘到服务端 content/gesp_bank.json）
+const GESP_FILE = path.join(__dirname, 'content', 'gesp_bank.json');
+let GESP_BANK = {};
+let GESP_LIST = [];
+let GESP_CHAPTERS = [];
+try {
+  const gb = JSON.parse(fs.readFileSync(GESP_FILE, 'utf8'));
+  GESP_CHAPTERS = gb.chapters || [];
+  GESP_LIST = (gb.problems || []).map((q) => ({
+    id: q.id, title: q.title, cat: 'GESP题库', levelId: q.levelId, chapterId: q.chapterId,
+    paperId: q.paperId, exam: q.exam, dif: q.dif, tags: q.tags || [], gesp: true
+  }));
+  for (const q of gb.problems || []) GESP_BANK[String(q.id)] = q;
+} catch (e) { GESP_LIST = []; }
+// 动态题难度表：新生成的 AI 题即时加入，不受基础 DIFF_MAP 缓存影响
+const EXTRA_DIF = {};
+for (const k of Object.keys(GESP_BANK)) EXTRA_DIF[k] = GESP_BANK[k].dif;
+for (const k of Object.keys(aiAll())) if (aiAll()[k] && aiAll()[k].dif != null) {
+  EXTRA_DIF[k] = aiAll()[k].dif;
+  EXTRA_DIF[k.toUpperCase()] = aiAll()[k].dif;
+}
+function isAiPid(pid) {
+  const k = String(pid || '').toUpperCase();
+  return !!(AI_BANK[k] || AI_GEN[k] || AI_SESSION.has(k));
+}
+function isGespPid(pid) { return !!GESP_BANK[String(pid || '')]; }
 const AI_HITS = new Map();
 function aiRateLimit(ip) {
   const now = Date.now();
@@ -327,6 +379,19 @@ function aiAsStatement(q) {
     input: '', output: '', hint: q.hint || '', guide: q.guide || [], ai: true, url: ''
   };
 }
+function gespAsStatement(q) {
+  const hint = q.hint || '';
+  return {
+    ok: true, pid: q.id, title: q.title, dif: q.dif, samples: q.samples || [],
+    desc: q.desc || '', input: '', output: '', hint,
+    guide: [
+      hint || '先读懂输入格式与输出要求，找出题目给的量与要算的量。',
+      '把处理过程拆成读入 → 核心计算/模拟 → 输出三步，先确定每一步需要哪些变量。',
+      '自查边界数据（最小值、最大值、空输入、重复值），核对复杂度是否落在时限内；不直接给答案代码。'
+    ],
+    gesp: true, ai: false, url: '', levelId: q.levelId, chapterId: q.chapterId, paperId: q.paperId
+  };
+}
 
 // 真题难度表（服务端权威，防客户端伪造难度少扣币）
 const EXAM_FILE = path.join(__dirname, 'content', 'exams.json');
@@ -339,7 +404,7 @@ try {
 // 章节与题目的难度映射：章节取该章题目平均难度，无题章节按章节阶段估算
 let DIFF_MAP = null;
 function difficultyMap() {
-  if (DIFF_MAP) return DIFF_MAP;
+  if (DIFF_MAP) return { chapters: DIFF_MAP.chapters, problems: Object.assign({}, DIFF_MAP.problems, EXTRA_DIF) };
   const chapters = {};
   const problems = {};
   for (const p of allProblemsCached()) {
@@ -357,11 +422,12 @@ function difficultyMap() {
     }
   }
   DIFF_MAP = { chapters, problems };
-  return DIFF_MAP;
+  return { chapters, problems: Object.assign({}, problems, EXTRA_DIF) };
 }
 function authoritativeDif(pid) {
   const k = String(pid || '').toUpperCase().replace(/^W/, 'B');
-  const direct = difficultyMap().problems[k] || difficultyMap().problems[String(pid || '')];
+  const pmap = difficultyMap().problems;
+  const direct = pmap[k] || pmap[String(pid || '')];
   if (direct != null) return direct;
   return 2; // 未收录题按普及-
 }
@@ -805,8 +871,12 @@ function normW(v) {
 
 // 题号统一成 "章|题号"，跨章同题号不会串
 function normPid(s) {
-  const t = String(s == null ? '' : s).trim();
+  let t = String(s == null ? '' : s).trim();
   if (!t) return null;
+  // AI 题 / 导入的 GESP 题：统一以题号去重记录进度，不做章节拼接
+  if (/^0\|/i.test(t)) t = t.slice(2).trim();
+  if (isAiPid(t)) return String(t).toUpperCase();
+  if (isGespPid(t)) return String(t);
   const known = knownPidSet();
   if (t.indexOf('|') >= 0) {
     const a = t.split('|');
@@ -847,6 +917,7 @@ function readRecord(uid) {
         earned: r.earned && typeof r.earned === 'object' ? r.earned : {},
         guidePaid: r.guidePaid && typeof r.guidePaid === 'object' && !Array.isArray(r.guidePaid) ? r.guidePaid : {},
         guideSpent: Math.max(0, Number(r.guideSpent) || 0),
+        aiSpent: Math.max(0, Number(r.aiSpent) || 0),
         checkin: String(r.checkin || ''),
       };
     }
@@ -1351,6 +1422,16 @@ const CHANGELOG = [
   {
     group: '客户端（c++教程）',
     list: [
+      {
+        ver: 'V12.4.0',
+        date: '2027-01-02',
+        name: '服务端导入 GESP 题库 / AI 出题与正常题同规则计币',
+        items: [
+          '服务端新增「GESP 题库」分类：导入 57 个章节知识点、1512 道章节编程题与 114 套真题卷的 228 道编程题，共 1740 道题，含完整题面、提示、样例与测试用例，落盘服务端使用，不依赖外部站点在线',
+          'AI 出题改为与正常题同规则：按级别与数量先扣小白币（GESP 1~8 级每道 25/25/25/35/55/85/130/190 币），生成的题持久化保存、可样例测试；样例全通过即算做对，按难度发 3 倍奖励（36/36/36/54/84/126/195/285 币），同一题只发一次，防止刷币',
+          'AI 题的三级解题引导与真题一样按难度扣币解锁（作者设备免扣）；生成失败或限频自动退币；客户端出题面板显示当前余额、各级价格与做对奖励，扣币前明确确认',
+        ],
+      },
       {
         ver: 'V12.3.0',
         date: '2027-01-02',
@@ -2111,6 +2192,16 @@ const CHANGELOG = [
   {
     group: '服务端（托管后端）',
     list: [
+      {
+        ver: 'V3.12.0',
+        date: '2027-01-02',
+        name: 'GESP 题库服务端落盘 / AI 出题计费与 3 倍做对奖励',
+        items: [
+          '新增 content/gesp_bank.json 与 /api/gesp/list、/api/gesp/problem 接口；/api/problem 同时支持 AI 题与导入题库的题面/样例，样例测试无需依赖外部站点',
+          'AI 生成题持久化到 data/ai_generated.json 并纳入发布快照；/api/ai/generate 先扣币再生成，失败或限频自动退币；/api/progress 对 AI 题按难度发 3 倍奖励，按题号去重防刷',
+          'AI 题与导入题库的题目一并纳入服务端权威难度表，分级解题引导按正常规则扣币解锁',
+        ],
+      },
       {
         ver: 'V3.11.1',
         date: '2026-12-16',
@@ -3748,9 +3839,17 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    // AI 出题（服务端参数化引擎，不依赖外接大模型；题目不计小白币）
+    // AI 出题（服务端参数化引擎，不依赖外接大模型；与正常题一样出题扣币、做对加 3 倍币）
     if (req.method === 'GET' && p === '/api/ai/topics') {
-      return sendJson(res, 200, { ok: true, topics: aiGen.topics(), bankCount: AI_BANK_LIST.length });
+      const aiIp = clientIp(req);
+      const aiName = social.ipName(aiIp, cleanName(url.searchParams.get('name') || (req.headers['x-name'] || '')));
+      const prices = {};
+      for (let lv = 1; lv <= 8; lv++) prices[lv] = { cost: social.aiGenCost(lv), reward: social.aiReward(lv) };
+      return sendJson(res, 200, {
+        ok: true, topics: aiGen.topics(), bankCount: AI_BANK_LIST.length,
+        prices, coins: social.profile(aiName, aiIp).coins,
+        free: social.isGold(aiIp, aiName)
+      });
     }
     if (req.method === 'GET' && p === '/api/ai/bank') {
       return sendJson(res, 200, { ok: true, problems: AI_BANK_LIST });
@@ -3758,23 +3857,53 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/api/ai/generate') {
       const buf = await readBody(req);
       let j = {}; try { j = JSON.parse(buf.toString('utf8')); } catch (e) {}
-      if (!aiRateLimit(clientIp(req))) return sendJson(res, 429, { ok: false, error: '生成太频繁，请稍后再试' });
-      try {
-        const problems = aiGen.generate({
-          level: j.level, topic: j.topic, count: j.count, seed: j.seed
-        });
-        aiRemember(problems);
-        return sendJson(res, 200, { ok: true, problems: problems });
-      } catch (e) {
-        return sendJson(res, 500, { ok: false, error: '生成失败：' + e.message });
+      const aiIp = clientIp(req);
+      const aiName = social.ipName(aiIp, cleanName(j.name || req.headers['x-name'] || ''));
+      const free = social.isGold(aiIp, aiName);
+      const level = Math.max(1, Math.min(8, Math.round(Number(j.level) || 1)));
+      const count = Math.max(1, Math.min(3, Math.round(Number(j.count) || 1)));
+      const cost = social.aiGenCost(level) * count;
+      const reward = social.aiReward(level) * count;
+      const paid = free
+        ? { ok: true, cost: 0, coins: social.profile(aiName, aiIp).coins }
+        : social.chargeCoins(aiName, cost, 'ai_gen');
+      if (!paid.ok) return sendJson(res, 200, {
+        ok: false, error: paid.error, need: paid.need, coins: paid.coins, cost, reward
+      });
+      if (!aiRateLimit(aiIp)) {
+        if (!free) social.refundCoins(aiName, cost, 'ai_gen');
+        return sendJson(res, 429, { ok: false, error: '生成太频繁，请稍后再试，小白币已退回' });
       }
+      try {
+        const problems = aiGen.generate({ level, topic: j.topic, count, seed: j.seed });
+        aiRemember(problems, true);
+        return sendJson(res, 200, {
+          ok: true, problems, cost: paid.cost, coins: paid.coins, reward, free, level
+        });
+      } catch (e) {
+        if (!free) social.refundCoins(aiName, cost, 'ai_gen');
+        return sendJson(res, 500, { ok: false, error: '生成失败：' + e.message + '，小白币已退回' });
+      }
+    }
+
+    // 外部导入的 GESP 题库：章节目录、题面与样例（服务端落盘，不依赖对方在线）
+    if (req.method === 'GET' && p === '/api/gesp/list') {
+      return sendJson(res, 200, { ok: true, chapters: GESP_CHAPTERS, problems: GESP_LIST, total: GESP_LIST.length });
+    }
+    if (req.method === 'GET' && p === '/api/gesp/problem') {
+      const id = String(url.searchParams.get('id') || '').slice(0, 80);
+      const gq = GESP_BANK[id];
+      if (!gq) return sendJson(res, 404, { ok: false, error: '题目不存在' });
+      return sendJson(res, 200, gespAsStatement(gq));
     }
 
     // 题面代理：桌面应用不用自己访问洛谷，由服务器抓题面与样例
     if (req.method === 'GET' && p === '/api/problem') {
       const pid = String(url.searchParams.get('pid') || '').trim();
-      const aq = AI_BANK[pid.toUpperCase()] || AI_SESSION.get(pid.toUpperCase());
+      const aq = AI_BANK[pid.toUpperCase()] || AI_GEN[pid.toUpperCase()] || AI_SESSION.get(pid.toUpperCase());
       if (aq) return sendJson(res, 200, aiAsStatement(aq));
+      const gq = GESP_BANK[pid];
+      if (gq) return sendJson(res, 200, gespAsStatement(gq));
       if (!/^[A-Z]{1,3}[0-9]{1,6}$/i.test(pid)) {
         return sendJson(res, 400, { ok: false, error: '题号不对' });
       }
@@ -4661,7 +4790,8 @@ const server = http.createServer(async (req, res) => {
           const oldDone = new Set(old ? old.done : []);
           const newCh = incoming.read.filter((w) => !oldRead.has(w));
           const newPr = incoming.done.filter((pid) => !oldDone.has(pid));
-          coinGain = social.earnProgress(name, newCh, newPr, difficultyMap());
+          const aiSet = new Set(newPr.filter(isAiPid));
+          coinGain = social.earnProgress(name, newCh, newPr, difficultyMap(), aiSet);
         } catch (e) {}
       }
 
