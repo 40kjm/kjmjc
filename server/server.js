@@ -125,7 +125,7 @@ const FAVICON_FILE = path.join(__dirname, 'public', 'favicon.jpg');
 const CLIENT_FILE = path.join(__dirname, 'public', 'kjm.exe');
 const DESKTOP_FILE = path.join(__dirname, 'public', 'kjm-ide.zip');
 const SETUP_FILE = path.join(__dirname, 'public', 'kjm-setup.exe');
-const DESKTOP_VER = process.env.DESKTOP_VER || 'V12.5.0';
+const DESKTOP_VER = process.env.DESKTOP_VER || 'V12.6.0';
 const CLIENT_VER = process.env.CLIENT_VER || 'V8.4.1';
 let FAVICON_BUF = null;
 try {
@@ -1458,6 +1458,18 @@ const CHANGELOG = [
     group: '客户端（c++教程）',
     list: [
       {
+        ver: 'V12.6.0',
+        date: '2027-01-02',
+        name: 'kjm 段位系统：档 / 阶位 / Karma 门槛 / 对应进度 + 荣誉档',
+        items: [
+          '「测试」页改为段位体系：L0 初见 → L1 上手 → L2 熟练 → L3 进阶 → L4 融会 → L5 贯通 → L6 精进 → L7 锐进 → L8 登峰 → L9 极境，另设荣誉档「领航」（季度 kjm 榜首头衔，不给权限、不进常规阶梯）',
+          'Karma 只增不减：每做对 1 道题 +2，看题解或 AI 出题扣小白币不影响 Karma；段位表展示每档 Karma 门槛与对应进度，按实际题库题数动态计算',
+          '保留题库入口定位：段位表与 8 级 57 章进度卡片均可直接跳转题库对应题目做题，移除原先的考核卷领取/提交流程',
+          '题库左侧改为文件夹树索引：GESP真题>一级题、图论算法>图的dfs遍历、动态规划>背包 DP、按难度>入门……一次只展开一条路径',
+          '修复 WebView2 客户端未接管 JS 弹窗导致 confirm() 恒为 false 的问题：AI 出题扣币确认、题解解锁、建群/退群弹窗恢复正常',
+        ],
+      },
+      {
         ver: 'V12.5.0',
         date: '2027-01-02',
         name: '等级闯关系统 / 题库按集合原序排列 / 测试页改为题库入口',
@@ -2238,6 +2250,14 @@ const CHANGELOG = [
   {
     group: '服务端（托管后端）',
     list: [
+      {
+        ver: 'V3.14.0',
+        date: '2027-01-02',
+        name: '段位 Karma 门槛计算接口',
+        items: [
+          '/api/level/state 改为返回 Karma（每做对一题 +2，按题号去重）、10 档阶位门槛与对应进度、荣誉档及 8 级 57 章完成度；门槛由 GESP 题库实际章节题与真题卷题数动态计算，移除考核卷接口',
+        ],
+      },
       {
         ver: 'V3.13.0',
         date: '2027-01-02',
@@ -3952,26 +3972,11 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, gespAsStatement(gq));
     }
 
-    // 等级闯关系统：借鉴「登神长阶」的 8 级 + 章节进度 + 等级考核解锁
+    // kjm 段位系统：档 / 阶位 / Karma 门槛 / 对应进度 + 荣誉档
     function levelIdentity(rq, extraName) {
       const ip = clientIp(rq);
       const nm = social.ipName(ip, cleanName(extraName || rq.headers['x-name'] || ''));
       return { ip, name: nm, free: social.isGold(ip, nm) };
-    }
-    function levelDoneSet(name, ip) {
-      // profile() 的 done 是数量，必须用原始档案记录（含 0|pid 与 earned.problems）
-      const rec = social.touch(name);
-      const s = new Set();
-      const push = (k) => {
-        const t = String(k || '');
-        if (!t) return;
-        s.add(t);
-        const i = t.lastIndexOf('|');
-        if (i >= 0) s.add(t.slice(i + 1));
-      };
-      for (const k of (rec.earned && rec.earned.problems) || []) push(k);
-      for (const k of rec.done || []) push(k);
-      return s;
     }
     function levelStats(done) {
       const st = {};
@@ -3984,96 +3989,83 @@ const server = http.createServer(async (req, res) => {
       }
       return st;
     }
+    // 按实际题库计算每档门槛：Karma = 通关题数 × 2，门槛 = 对应进度题数 × 2
+    let REALM_THRESHOLDS = null;
+    function realmThresholds() {
+      if (REALM_THRESHOLDS) return REALM_THRESHOLDS;
+      const byLv = {};
+      for (const q of GESP_LIST || []) {
+        const lv = Number(q.levelId) || 1;
+        if (!byLv[lv]) byLv[lv] = { main: 0, dlc: 0, total: 0 };
+        if (q.chapterId) byLv[lv].main++; else byLv[lv].dlc++;
+        byLv[lv].total++;
+      }
+      const list = [];
+      for (let lv = 1; lv <= 8; lv++) if (!byLv[lv]) byLv[lv] = { main: 0, dlc: 0, total: 0 };
+      const sizes = Array.from({ length: 8 }, (_, i) => byLv[i + 1].total).sort((a, b) => a - b);
+      const mainMin = Math.min(...Array.from({ length: 8 }, (_, i) => byLv[i + 1].main));
+      const fullMin = sizes[0];
+      REALM_THRESHOLDS = social.REALM_TIERS.map((t) => {
+        let q, progress;
+        if (t.needLevel === 0) {
+          q = 0;
+          progress = '未通关任何级别全部章节主线';
+        } else if (t.kind === 'main') {
+          q = mainMin;
+          progress = '通关任一级别全部章节主线（最少 ' + q + ' 题 × ' + social.KARMA_PER_PROBLEM + '）';
+        } else if (t.needLevel === 1) {
+          q = fullMin;
+          progress = '任一级别主线 + 真题卷（DLC）全通（' + q + ' 题 × ' + social.KARMA_PER_PROBLEM + '）';
+        } else {
+          q = sizes.slice(0, t.needLevel).reduce((a, b) => a + b, 0);
+          progress = t.needLevel + ' 个级别全通（' + q + ' 题 × ' + social.KARMA_PER_PROBLEM + '）';
+        }
+        return {
+          code: t.code, name: t.name, needLevel: t.needLevel,
+          threshold: q * social.KARMA_PER_PROBLEM, questions: q, progress
+        };
+      });
+      return REALM_THRESHOLDS;
+    }
     if (req.method === 'GET' && p === '/api/level/state') {
       const id = levelIdentity(req, url.searchParams.get('name') || '');
-      const passed = social.levelPassedOf(id.name);
-      const done = levelDoneSet(id.name, id.ip);
+      const k = social.karmaOf(id.name);
+      const done = k.done;
       const st = levelStats(done);
-      let current = 1;
+      const tiers = realmThresholds();
+      const tierIdx = social.realmIndexOf(k.karma, tiers.map((t) => t.threshold));
+      const cur = tiers[tierIdx];
+      const next = tiers[tierIdx + 1] || null;
       const levels = (GESP_LEVELS.length ? GESP_LEVELS : Array.from({ length: 8 }, (_, i) => ({
         id: i + 1, name: 'GESP ' + (i + 1) + ' 级', tag: '', desc: ''
       }))).map((L) => {
-        const unlocked = id.free || L.id === 1 || !!passed[String(L.id - 1)];
-        const examPassed = !!passed[String(L.id)];
-        if (unlocked) current = Math.max(current, L.id);
         const chs = (GESP_CHAPTERS || []).filter((c) => c.levelId === L.id).map((c) => {
           const s = st[c.id] || { total: 0, done: 0 };
           return Object.assign({}, c, { total: s.total, done: s.done });
         });
-        const total = chs.reduce((a, c) => a + c.total, 0);
-        const doneCnt = chs.reduce((a, c) => a + c.done, 0);
-        const ex = social.levelExamOf(id.name, L.id);
-        const exDone = ex.filter((pid) => done.has(pid)).length;
+        const chTotal = chs.reduce((a, c) => a + c.total, 0);
+        const chDone = chs.reduce((a, c) => a + c.done, 0);
+        const lvAll = (GESP_LIST || []).filter((q) => q.levelId === L.id);
+        const total = chTotal + (lvAll.length - chTotal);
+        const doneCnt = chDone + lvAll.filter((q) => !q.chapterId && done.has(String(q.id))).length;
         return {
           id: L.id, name: L.name, tag: L.tag, desc: L.desc,
-          unlocked, examPassed, locked: !unlocked,
-          unlockRule: unlocked ? '' : ('通过 L' + (L.id - 1) + ' 等级考核后解锁'),
-          chapters: chs, total, done: doneCnt,
-          reward: social.levelBonus(L.id),
-          canExam: unlocked && !examPassed && doneCnt >= 3,
-          exam: ex.length ? { pids: ex, doneCount: exDone, donePids: ex.filter((pid) => done.has(pid)), canSubmit: exDone === ex.length } : null
+          chapters: chs, mainTotal: chTotal, mainDone: chDone,
+          total, done: doneCnt, full: total > 0 && doneCnt >= total
         };
       });
+      const span = next ? Math.max(1, next.threshold - cur.threshold) : 1;
       return sendJson(res, 200, {
-        ok: true, levels, currentLevel: current, free: id.free,
-        passedCount: Object.keys(passed).filter((k) => passed[k]).length
-      });
-    }
-    if (req.method === 'POST' && p === '/api/level/exam') {
-      const buf = await readBody(req);
-      let j = {}; try { j = JSON.parse(buf.toString('utf8')); } catch (e) {}
-      const id = levelIdentity(req, j.name || '');
-      const lv = Math.max(1, Math.min(8, Math.round(Number(j.level) || 1)));
-      const passed = social.levelPassedOf(id.name);
-      if (!id.free && lv > 1 && !passed[String(lv - 1)]) {
-        return sendJson(res, 200, { ok: false, error: '先通过 L' + (lv - 1) + ' 等级考核' });
-      }
-      const done = levelDoneSet(id.name, id.ip);
-      const pool = (GESP_LIST || []).filter((q) => q.levelId === lv).map((q) => String(q.id));
-      if (pool.length < 3) return sendJson(res, 200, { ok: false, error: '本级题量不足，无法生成考核' });
-      // 按章节均匀抽 3 题，避免三题全集中在同一章
-      const byCh = {};
-      for (const q of GESP_LIST || []) {
-        if (q.levelId !== lv) continue;
-        (byCh[String(q.chapterId || '')] = byCh[String(q.chapterId || '')] || []).push(String(q.id));
-      }
-      const chKeys = Object.keys(byCh).filter((k) => byCh[k].length > 0);
-      const pick = [];
-      for (let i = 0; i < 3 && chKeys.length; i++) {
-        const k = chKeys[Math.floor(i * chKeys.length / 3)];
-        const arr = byCh[k].filter((x) => pick.indexOf(x) < 0);
-        if (arr.length) pick.push(arr[0]);
-      }
-      for (let i = 0; pick.length < 3 && i < pool.length; i++) {
-        if (pick.indexOf(pool[i]) < 0) pick.push(pool[i]);
-      }
-      const pids = social.levelExamStart(id.name, lv, pick.slice(0, 3));
-      const exDone = pids.filter((pid) => done.has(pid)).length;
-      return sendJson(res, 200, {
-        ok: true, level: lv, pids, doneCount: exDone, canSubmit: exDone === pids.length,
-        reward: social.levelBonus(lv), free: id.free
-      });
-    }
-    if (req.method === 'POST' && p === '/api/level/pass') {
-      const buf = await readBody(req);
-      let j = {}; try { j = JSON.parse(buf.toString('utf8')); } catch (e) {}
-      const id = levelIdentity(req, j.name || '');
-      const lv = Math.max(1, Math.min(8, Math.round(Number(j.level) || 1)));
-      const pids = social.levelExamOf(id.name, lv);
-      if (!pids.length) return sendJson(res, 200, { ok: false, error: '请先领取本级考核题' });
-      const done = levelDoneSet(id.name, id.ip);
-      const miss = pids.filter((pid) => !done.has(pid));
-      if (miss.length) {
-        return sendJson(res, 200, {
-          ok: false, error: '还有 ' + miss.length + ' 道考核题未做对', missing: miss,
-          doneCount: pids.length - miss.length, total: pids.length
-        });
-      }
-      const r = social.levelExamSubmit(id.name, lv, id.free ? 0 : social.levelBonus(lv));
-      return sendJson(res, 200, {
-        ok: true, passed: true, level: lv, gain: r.gain, coins: r.coins,
-        nextLevel: lv < 8 ? lv + 1 : 0,
-        message: lv < 8 ? ('通过 L' + lv + ' 等级考核，L' + (lv + 1) + ' 已解锁') : '恭喜通过全部 8 级考核'
+        ok: true, karma: k.karma, doneCount: k.doneCount,
+        karmaPerProblem: social.KARMA_PER_PROBLEM,
+        tierIndex: tierIdx, tier: cur, nextTier: next,
+        tiers: tiers.map((t, i) => Object.assign({}, t, {
+          achieved: k.karma >= t.threshold, current: i === tierIdx
+        })),
+        honor: social.REALM_HONOR,
+        levels,
+        fullLevelCount: levels.filter((L) => L.full).length,
+        free: id.free
       });
     }
 

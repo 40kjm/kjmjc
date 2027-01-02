@@ -523,60 +523,46 @@ function earnProgress(name, addedRead, addedDone, difMap, aiSet) {
   return gain;
 }
 
-/* ---------- GESP 等级闯关（借鉴登神长阶：8 级 + 章节进度 + 等级考核） ----------
- * 独立落盘 level_state.json：progress 的 writeRecord 只写 u_*.json，
- * 若把考核卷塞进用户档案会被 progress 覆盖丢失。 */
-const LEVEL_BONUS = { 1: 30, 2: 40, 3: 60, 4: 80, 5: 110, 6: 140, 7: 180, 8: 240 };
-const LEVEL_FILE = path.join(DATA_DIR, 'level_state.json');
-function levelBonus(lv) { return LEVEL_BONUS[Math.max(1, Math.min(8, Math.round(Number(lv) || 1)))] || 30; }
-function readLevelState() {
-  try { const d = JSON.parse(fs.readFileSync(LEVEL_FILE, 'utf8')); return d && typeof d === 'object' ? d : {}; }
-  catch (e) { return {}; }
-}
-function writeLevelState(d) {
-  const tmp = LEVEL_FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(d, null, 1), 'utf8');
-  fs.renameSync(tmp, LEVEL_FILE);
-}
-function levelRec(name, create) {
-  const d = readLevelState(), k = uidOfName(name);
-  if (!d[k] && create) { d[k] = { passed: {}, exam: {} }; writeLevelState(d); }
-  return d[k] || { passed: {}, exam: {} };
-}
-function levelPassedOf(name) {
-  const r = levelRec(name, false);
-  return r.passed && typeof r.passed === 'object' ? r.passed : {};
-}
-// 同一级固定一套 3 题考核卷，完成前不换题；通过后清除
-function levelExamStart(name, lv, pids) {
-  const d = readLevelState(), k = uidOfName(name);
-  const rec = d[k] || (d[k] = { passed: {}, exam: {} });
-  if (!rec.exam || typeof rec.exam !== 'object') rec.exam = {};
-  const lk = String(lv);
-  if (!Array.isArray(rec.exam[lk]) || !rec.exam[lk].length) {
-    rec.exam[lk] = (pids || []).slice(0, 3);
-    writeLevelState(d);
-  }
-  return rec.exam[lk].slice();
-}
-function levelExamOf(name, lv) {
-  const r = levelRec(name, false);
-  const list = r.exam && r.exam[String(lv)];
-  return Array.isArray(list) ? list.slice() : [];
-}
-function levelExamSubmit(name, lv, reward) {
-  const d = readLevelState(), k = uidOfName(name);
-  const rec = d[k] || (d[k] = { passed: {}, exam: {} });
-  if (!rec.passed || typeof rec.passed !== 'object') rec.passed = {};
-  const lk = String(lv);
-  const first = !rec.passed[lk];
-  const gain = first ? Math.max(0, Number(reward) || 0) : 0;
-  rec.passed[lk] = true;
-  if (rec.exam) delete rec.exam[lk];
-  writeLevelState(d);
+/* ---------- kjm 段位系统（档 / 阶位 / Karma 门槛 / 对应进度 + 荣誉档） ----------
+ * Karma 只增不减：每做对 1 道题 +2 Karma（按题号去重），看题解或 AI 出题扣小白币不影响 Karma。
+ * 门槛由服务端按实际题库章节/真题卷题数 × 2 动态计算，进度与门槛严格对应。 */
+const KARMA_PER_PROBLEM = 2;
+const REALM_TIERS = [
+  { code: 'L0', name: '初见', kind: 'main', needLevel: 0 },
+  { code: 'L1', name: '上手', kind: 'main', needLevel: 1 },
+  { code: 'L2', name: '熟练', kind: 'full', needLevel: 1 },
+  { code: 'L3', name: '进阶', kind: 'full', needLevel: 2 },
+  { code: 'L4', name: '融会', kind: 'full', needLevel: 3 },
+  { code: 'L5', name: '贯通', kind: 'full', needLevel: 4 },
+  { code: 'L6', name: '精进', kind: 'full', needLevel: 5 },
+  { code: 'L7', name: '锐进', kind: 'full', needLevel: 6 },
+  { code: 'L8', name: '登峰', kind: 'full', needLevel: 7 },
+  { code: 'L9', name: '极境', kind: 'full', needLevel: 8 },
+];
+const REALM_HONOR = {
+  code: '荣誉', name: '领航',
+  desc: '季度「kjm 榜首」冠军头衔，不给权限、不进常规阶梯'
+};
+function karmaOf(name) {
   const r = touch(name);
-  if (gain) { r.coins += gain; writeRec(r); }
-  return { ok: true, passed: true, gain, coins: r.coins };
+  const s = new Set();
+  const push = (k) => {
+    const t = String(k || '');
+    if (!t) return;
+    s.add(t);
+    const i = t.lastIndexOf('|');
+    if (i >= 0) s.add(t.slice(i + 1));
+  };
+  for (const k of (r.earned && r.earned.problems) || []) push(k);
+  for (const k of r.done || []) push(k);
+  return { karma: s.size * KARMA_PER_PROBLEM, doneCount: s.size, done: s };
+}
+function realmIndexOf(karma, thresholds) {
+  let idx = 0;
+  for (let i = 0; i < thresholds.length; i++) {
+    if (karma >= thresholds[i]) idx = i;
+  }
+  return idx;
 }
 
 // 每天首次打开 +20
@@ -1611,7 +1597,7 @@ function adminDelOwned(uid, itemId) {
 module.exports = {
   CATALOG, RULE, DIF_TABLE, difLevel, difInfo, guideCost, guideRule, guideState, unlockGuide,
   aiGenCost, aiReward, chargeCoins, refundCoins,
-  levelBonus, levelPassedOf, levelExamStart, levelExamOf, levelExamSubmit,
+  KARMA_PER_PROBLEM, REALM_TIERS, REALM_HONOR, karmaOf, realmIndexOf,
   cleanName, uidOf, uidOfIp, ipName, setIpName, isNamed, cloudSetName, codeOf, ensureCode,
   earnProgress, dailyCheckin, earnChat, touch,
   profile, addFriend, friendList, removeFriend, searchUsers,

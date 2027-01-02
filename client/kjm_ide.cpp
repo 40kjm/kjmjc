@@ -25,6 +25,7 @@ static PFN_CreateEnv g_create = NULL;
 static ICoreWebView2 *g_web = NULL;
 static ICoreWebView2Controller *g_ctl = NULL;
 static HWND g_hwnd = NULL;
+static HINSTANCE g_hinst = NULL;
 static wstring g_appdir;
 static string g_host = "https://your-domain.example.com";
 static string g_code = "YOUR_SHARE_CODE";
@@ -721,6 +722,108 @@ static string normOut(const string &s) {
     return o;
 }
 
+/* ---------------- WebView2 JS confirm/alert/prompt bridge ----------------
+ * 未注册 add_ScriptDialogOpening 时 WebView2 会静默拒绝所有 JS 弹窗，
+ * confirm() 恒为 false，导致 AI 出题扣币确认、题解解锁、建群等全部无反应。 */
+static wstring g_pMsg, g_pDef, g_pOut;
+static HWND g_pEdit = NULL;
+static bool g_pOk = false, g_pDone = false;
+static LRESULT CALLBACK PromptProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_CREATE) {
+        HFONT f = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+        HWND st = CreateWindowExW(0, L"STATIC", g_pMsg.c_str(),
+            WS_CHILD | WS_VISIBLE | SS_LEFT, 14, 12, 432, 74, h, NULL, g_hinst, NULL);
+        SendMessageW(st, WM_SETFONT, (WPARAM)f, TRUE);
+        g_pEdit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", g_pDef.c_str(),
+            WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 14, 92, 432, 26, h, (HMENU)1, g_hinst, NULL);
+        SendMessageW(g_pEdit, WM_SETFONT, (WPARAM)f, TRUE);
+        HWND ok = CreateWindowExW(0, L"BUTTON", L"\u786e\u5b9a",
+            WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 264, 130, 84, 28, h, (HMENU)IDOK, g_hinst, NULL);
+        HWND no = CreateWindowExW(0, L"BUTTON", L"\u53d6\u6d88",
+            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 362, 130, 84, 28, h, (HMENU)IDCANCEL, g_hinst, NULL);
+        SendMessageW(ok, WM_SETFONT, (WPARAM)f, TRUE);
+        SendMessageW(no, WM_SETFONT, (WPARAM)f, TRUE);
+        SetFocus(g_pEdit);
+        return 0;
+    }
+    if (m == WM_COMMAND) {
+        if (LOWORD(w) == IDOK) {
+            int n = GetWindowTextLengthW(g_pEdit);
+            wchar_t *buf = new wchar_t[n + 1];
+            GetWindowTextW(g_pEdit, buf, n + 1);
+            g_pOut = buf; delete[] buf;
+            g_pOk = true; g_pDone = true; return 0;
+        }
+        if (LOWORD(w) == IDCANCEL) { g_pOk = false; g_pDone = true; return 0; }
+    }
+    if (m == WM_KEYDOWN && w == VK_RETURN) {
+        SendMessageW(h, WM_COMMAND, IDOK, 0); return 0;
+    }
+    if (m == WM_KEYDOWN && w == VK_ESCAPE) { g_pOk = false; g_pDone = true; return 0; }
+    if (m == WM_CLOSE) { g_pOk = false; g_pDone = true; return 0; }
+    if (m == WM_DESTROY) { g_pDone = true; return 0; }
+    return DefWindowProcW(h, m, w, l);
+}
+static bool showPrompt(const wstring &msg, const wstring &def, wstring &out) {
+    static bool reg = false;
+    if (!reg) {
+        WNDCLASSEXW wc = {};
+        wc.cbSize = sizeof(wc); wc.lpfnWndProc = PromptProc; wc.hInstance = g_hinst;
+        wc.lpszClassName = L"KjmPromptDlg";
+        wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+        RegisterClassExW(&wc); reg = true;
+    }
+    g_pMsg = msg; g_pDef = def; g_pOut.clear(); g_pOk = false; g_pDone = false;
+    int cx = 470, cy = 190;
+    RECT rc; GetWindowRect(g_hwnd, &rc);
+    int x = rc.left + (rc.right - rc.left - cx) / 2;
+    int y = rc.top + (rc.bottom - rc.top - cy) / 2;
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"KjmPromptDlg", L"kjm \u8f93\u5165",
+        WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, cx, cy, g_hwnd, NULL, g_hinst, NULL);
+    if (!dlg) return false;
+    ShowWindow(dlg, SW_SHOW); SetFocus(g_pEdit);
+    MSG mm;
+    while (!g_pDone && GetMessageW(&mm, NULL, 0, 0) > 0) {
+        TranslateMessage(&mm); DispatchMessageW(&mm);
+    }
+    DestroyWindow(dlg);
+    out = g_pOut;
+    return g_pOk;
+}
+
+struct ScriptDlg : public ICoreWebView2ScriptDialogOpeningEventHandler {
+    LONG ref;
+    ScriptDlg() : ref(1) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppv) {
+        if (!ppv) return E_POINTER;
+        if (riid == IID_IUnknown || riid == IID_ICoreWebView2ScriptDialogOpeningEventHandler) {
+            *ppv = this; AddRef(); return S_OK;
+        }
+        *ppv = NULL; return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() { return ++ref; }
+    ULONG STDMETHODCALLTYPE Release() { LONG r = --ref; if (r == 0) delete this; return r; }
+    HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2 *sender, ICoreWebView2ScriptDialogOpeningEventArgs *args) {
+        COREWEBVIEW2_SCRIPT_DIALOG_KIND kind;
+        if (FAILED(args->get_Kind(&kind))) return S_OK;
+        LPWSTR pm = NULL, pd = NULL;
+        wstring msg, def;
+        if (SUCCEEDED(args->get_Message(&pm)) && pm) { msg = pm; CoTaskMemFree(pm); }
+        if (SUCCEEDED(args->get_DefaultText(&pd)) && pd) { def = pd; CoTaskMemFree(pd); }
+        if (kind == COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT || kind == COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD) {
+            MessageBoxW(g_hwnd, msg.c_str(), L"kjm \u63d0\u793a", MB_OK | MB_ICONINFORMATION);
+            args->Accept();
+        } else if (kind == COREWEBVIEW2_SCRIPT_DIALOG_KIND_CONFIRM) {
+            int r = MessageBoxW(g_hwnd, msg.c_str(), L"kjm \u786e\u8ba4", MB_YESNO | MB_ICONQUESTION);
+            if (r == IDYES) args->Accept();
+        } else if (kind == COREWEBVIEW2_SCRIPT_DIALOG_KIND_PROMPT) {
+            wstring out;
+            if (showPrompt(msg, def, out)) { args->put_ResultText(out.c_str()); args->Accept(); }
+        }
+        return S_OK;
+    }
+};
+
 /* ---------------- WebView2 callbacks ---------------- */
 struct EnvDone : public ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler {
     LONG ref;
@@ -1134,6 +1237,7 @@ HRESULT STDMETHODCALLTYPE CtlDone::Invoke(HRESULT hr, ICoreWebView2Controller *c
             w3->Release();
         }
         EventRegistrationToken tok;
+        g_web->add_ScriptDialogOpening(new ScriptDlg(), &tok);
         g_web->add_WebMessageReceived(new MsgRecv(), &tok);
         EventRegistrationToken tok2;
         g_web->add_NavigationCompleted(new NavDone(), &tok2);
@@ -1283,6 +1387,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 }
 
 int WINAPI WinMain(HINSTANCE hinst, HINSTANCE, LPSTR, int) {
+    g_hinst = hinst;
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
 
     wchar_t exe[MAX_PATH];
